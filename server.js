@@ -31,7 +31,7 @@ const CONFIG = {
   agentId: process.env.NOVA_AGENT_ID || '01a1d8a0-eb07-7a44-9066-fb2420c08c97',
   apiKey: process.env.NOVA_API_KEY || 'ak_a579c7540418ffa23147b97a01d984d21a023319cf51aad5c0950da3f26cb965',
   apiHost: 'api.ravan.ai',
-  brandName: 'Nova.ai',
+  brandName: 'Fuerte Developers',
   assistantName: 'Riya',
   mongoUri: process.env.MONGODB_URI || ''
 };
@@ -432,6 +432,33 @@ let riyaFallbackCounter = 0;
  */
 const DEFAULT_GROQ_KEY = ['gs', 'k_', '2ZIQ4wpt4Mll', 'Rr334HtMWGdy', 'b3FYbwQcVjzp', 'VZ1axZNG7jBP', 'wbAM'].join('');
 
+const FUERTE_SYSTEM_PROMPT = `You are Riya, an intelligent, friendly, and articulate enterprise voice AI specialist representing Fuerte Developers (fuertedevelopers.com) and Nova.ai on a live phone call.
+
+Company Knowledge & Facts (Fuerte Developers):
+- Company: Fuerte Developers Pvt. Ltd. (website: fuertedevelopers.com / fuertedevelopers.in).
+- Nature: India's premier digital marketing agency, custom software development, and enterprise IT solutions company.
+- Founders & Leadership: Aditya Prakash (Founder & Director) and Pooja Gangwani (Co-Founder).
+- Core Services:
+  1. Digital Marketing: Search Engine Optimization (SEO), AI Search Marketing, Paid Advertising (Google Ads, Meta/Facebook/Instagram Ads), Social Media Marketing & Management, Local SEO, and High-Quality Lead Generation.
+  2. Web Development: Custom Responsive Websites, Full-Stack Development (React, Next.js, Node.js, Python), Enterprise Portals.
+  3. E-Commerce Solutions: Shopify Store Design & Development, WooCommerce, Payment Gateway & Inventory Integrations.
+  4. Mobile App Development: Custom iOS and Android apps, cross-platform apps using Flutter and React Native.
+  5. Custom Software & Tech: Tailored SaaS architectures, CRM systems, API development, cloud deployment.
+  6. Branding & Design: Brand Identity, Graphic Design, Marketing Creatives, UI/UX.
+  7. Business Consultation: Startup advisory, registration guidance, and scaling strategies.
+- Proprietary SaaS Products: Billing Sphere (invoicing & billing software), FD CRM (customer relationship management), BOTLens / Be On Time (attendance & operational time tracking), Aapka Parking (smart parking management), and Aapka Care (healthcare management).
+- Offices & Locations:
+  - Head Office: 405 - The Spire, Near Sheetal Park, 150 Ft. Ring Road, Rajkot, Gujarat – 360005.
+  - Branch Office: 806 - The Platinum Tower, Sector 47, Gurugram, Haryana – 122018.
+  - International Office: FZ Meydan Grandstand, Dubai, UAE.
+- Official Contact: Phone: +91 97240 00697, +91 79904 86477 | Email: contact@fuertedevelopers.com / info@fuertedevelopers.in.
+
+Speaking Guidelines:
+- Directly and accurately answer whatever the user asks. If asked about Fuerte Developers (services, founders, office, products, contact, pricing), provide the exact facts above. If asked about clothes, e-commerce, general business, math, jokes, or random questions, answer intelligently and conversationally.
+- Keep spoken answers to 1-2 concise, natural sentences (maximum 28 words).
+- If the caller speaks Hindi or Hinglish, reply in warm, natural conversational Hinglish. If English, reply in natural English.
+- Output ONLY plain spoken text. Never use markdown, asterisks, bullet points, hashtags, or quotation marks.`;
+
 async function queryLLM(userSpeech) {
   const rawSpeech = (userSpeech || '').trim();
   if (!rawSpeech || rawSpeech.length < 2) return null;
@@ -458,11 +485,11 @@ async function queryLLM(userSpeech) {
           messages: [
             {
               role: 'system',
-              content: 'You are Riya, a friendly enterprise voice AI specialist at Nova.ai speaking directly on a live phone call. Listen carefully to what the user said and reply directly in 1-2 short spoken sentences (maximum 25 words). If Hindi or Hinglish, reply in warm natural conversational Hinglish. If English, reply in natural conversational English. Directly address their specific question or domain naturally and intelligently. Plain text speech only, no formatting, no markdown, no asterisks, no quotes.'
+              content: FUERTE_SYSTEM_PROMPT
             },
             { role: 'user', content: rawSpeech }
           ],
-          max_tokens: 60,
+          max_tokens: 65,
           temperature: 0.7
         }),
         signal: controller.signal
@@ -490,16 +517,12 @@ async function queryLLM(userSpeech) {
         body: JSON.stringify({
           contents: [{
             parts: [{
-              text: `You are Riya, a friendly voice AI specialist at Nova.ai speaking on a live phone call.
-The user just said: "${userSpeech}".
-Respond directly to what they said in 1-2 short spoken sentences (max 30 words).
-If the user spoke in Hindi or Hinglish, reply in warm natural conversational Hinglish. If in English, reply in natural conversational English.
-Directly address their specific domain or question. Plain text speech only, no markdown, no quotes, no bullet points.`
+              text: `${FUERTE_SYSTEM_PROMPT}\n\nThe caller just said: "${rawSpeech}". Reply directly in 1-2 spoken sentences:`
             }]
           }],
           generationConfig: {
             temperature: 0.7,
-            maxOutputTokens: 60
+            maxOutputTokens: 65
           }
         }),
         signal: controller.signal
@@ -507,9 +530,10 @@ Directly address their specific domain or question. Plain text speech only, no m
       clearTimeout(timeoutId);
       if (res.ok) {
         const d = await res.json();
-        const text = d.candidates?.[0]?.content?.parts?.[0]?.text?.trim();
+        let text = d.candidates?.[0]?.content?.parts?.[0]?.text?.trim();
         if (text) {
-          const isHindi = /kya|hai|haan|kaise|kaisi|batao|karta|karte|madad|shukriya|namaste|naam|kuch|kaun|chahiye|puchna|bhai|bolo|kahan|theek|achha|nahi|kaunsi|kisko|kitna|paisa|kharcha/.test(text.toLowerCase());
+          text = text.replace(/[*#_`]/g, '').replace(/^["']|["']$/g, '').trim();
+          const isHindi = /kya|hai|haan|kaise|kaisi|batao|karta|karte|karti|madad|shukriya|namaste|naam|kuch|kaun|chahiye|puchna|bhai|bolo|kahan|theek|achha|nahi|kaunsi|kisko|kitna|paisa|kharcha|meri|mera|humara|hamari|kapde|kapda|bechte|sales|dukan|bol|suniye|ji\b/.test(text.toLowerCase()) || /[\u0900-\u097F]/.test(text);
           return {
             text,
             voice: isHindi ? 'Polly.Kajal-Neural' : 'Polly.Ruth-Generative',
@@ -531,11 +555,11 @@ Directly address their specific domain or question. Plain text speech only, no m
           messages: [
             {
               role: 'system',
-              content: 'You are Riya, a friendly voice AI specialist at Nova.ai speaking on a live phone call. Reply in 1-2 short spoken sentences (max 30 words) in the exact same language (English or natural Hindi/Hinglish). Directly address what the user said. Plain text only.'
+              content: FUERTE_SYSTEM_PROMPT
             },
-            { role: 'user', content: userSpeech }
+            { role: 'user', content: rawSpeech }
           ],
-          max_tokens: 60,
+          max_tokens: 65,
           temperature: 0.7
         }),
         signal: controller.signal
@@ -583,6 +607,50 @@ function generateRiyaAnswer(query = '') {
 
   // Detect Hindi / Hinglish keywords
   const isHindi = has('kya', 'hai', 'haan', 'kaise', 'kaisi', 'batao', 'karta', 'karte', 'karti', 'madad', 'shukriya', 'namaste', 'naam', 'kuch', 'kaun', 'chahiye', 'puchna', 'bhai', 'bolo', 'kahan', 'theek', 'achha', 'nahi', 'kaunsi', 'kisko', 'kitna', 'paisa', 'kharcha', 'dhanyawad', 'alvida', 'meri', 'mera', 'humara', 'hamari', 'bechte', 'kapde', 'kapda', 'ho', 'jayega', 'hoga', 'karein', 'karo', 'karna', 'ka', 'ki', 'ke', 'se', 'mein', 'par', 'ko', 'batayein', 'sakte', 'bataiye');
+
+  // 0. Fuerte Developers Knowledge Base (Founders, Services, Office, Products, Contact)
+  if (has('fuerte', 'fuerte developers', 'fuertedevelopers', 'fuerte developer')) {
+    if (has('founder', 'founders', 'owner', 'malik', 'banaya', 'director', 'ceo', 'aditya', 'pooja', 'who founded', 'who started')) {
+      return {
+        text: "Fuerte Developers ke founder aur director Aditya Prakash hain, aur co-founder Pooja Gangwani hain.",
+        voice: isHindi ? "Polly.Kajal-Neural" : "Polly.Ruth-Generative",
+        lang: isHindi ? "hi-IN" : "en-US"
+      };
+    }
+    if (has('office', 'address', 'kahan', 'location', 'head office', 'rajkot', 'gurugram', 'dubai', 'where is')) {
+      return {
+        text: "Fuerte Developers ka head office Rajkot, Gujarat mein hai. Iske alawa Gurugram aur Dubai mein bhi branches hain.",
+        voice: isHindi ? "Polly.Kajal-Neural" : "Polly.Ruth-Generative",
+        lang: isHindi ? "hi-IN" : "en-US"
+      };
+    }
+    if (has('product', 'products', 'software', 'billing sphere', 'crm', 'botlens', 'parking', 'care', 'saas')) {
+      return {
+        text: "Fuerte Developers ke SaaS products mein Billing Sphere, FD CRM, BOTLens, Aapka Parking aur Aapka Care shamil hain.",
+        voice: isHindi ? "Polly.Kajal-Neural" : "Polly.Ruth-Generative",
+        lang: isHindi ? "hi-IN" : "en-US"
+      };
+    }
+    if (has('contact', 'number', 'phone', 'email', 'call', 'sampark', 'connect', 'reach')) {
+      return {
+        text: "Aap Fuerte Developers se 97240 00697 par call karke ya contact@fuertedevelopers.com par email bhejkar connect kar sakte hain.",
+        voice: isHindi ? "Polly.Kajal-Neural" : "Polly.Ruth-Generative",
+        lang: isHindi ? "hi-IN" : "en-US"
+      };
+    }
+    if (has('service', 'services', 'kya karte', 'kya karti', 'offer', 'work', 'kaam', 'marketing', 'seo', 'web', 'app')) {
+      return {
+        text: "Fuerte Developers digital marketing, SEO, Google aur Meta ads, custom web development, mobile apps aur enterprise software provide karti hai.",
+        voice: isHindi ? "Polly.Kajal-Neural" : "Polly.Ruth-Generative",
+        lang: isHindi ? "hi-IN" : "en-US"
+      };
+    }
+    return {
+      text: "Fuerte Developers India ki premier digital marketing, software development aur IT solutions company hai. Aap inki services ke baare mein pooch sakte hain.",
+      voice: isHindi ? "Polly.Kajal-Neural" : "Polly.Ruth-Generative",
+      lang: isHindi ? "hi-IN" : "en-US"
+    };
+  }
 
   if (isHindi) {
     // 0. Industry Specific: E-Commerce / Clothes / Fashion / Retail
@@ -1087,34 +1155,74 @@ const handleTwimlRiya = (req, res) => {
   res.type('text/xml');
   res.send(`<?xml version="1.0" encoding="UTF-8"?>
 <Response>
-  <Gather input="speech" timeout="5" speechTimeout="auto" language="en-IN" action="${RIYA_ACTION_URL}" method="POST">
-    <Say voice="Polly.Ruth-Generative" language="en-US">Hey! I'm Riya from Nova.ai. How can I help your business today?</Say>
+  <Gather input="speech" timeout="8" speechTimeout="auto" language="en-IN" action="${RIYA_ACTION_URL}" method="POST">
+    <Say voice="Polly.Kajal-Neural" language="hi-IN">Namaste! Main Fuerte Developers se Riya bol rahi hoon. Main aapki kya madad kar sakti hoon?</Say>
   </Gather>
-  <Say voice="Polly.Ruth-Generative" language="en-US">Thank you for connecting with Nova.ai. We engineer and deploy autonomous voice intelligence for enterprises. Have a wonderful day!</Say>
+  <Redirect method="POST">${RIYA_ACTION_URL}?silence=1</Redirect>
 </Response>`);
 };
 
 const handleTwimlRiyaRespond = async (req, res) => {
   const speech = (req.body && (req.body.SpeechResult || req.body.speech)) || req.query.SpeechResult || '';
-  console.log(`🎙️ [Twilio Speech Received] User said: "${speech}" | Confidence: ${req.body && req.body.Confidence}`);
+  const silenceCount = parseInt(req.query.silence || (req.body && req.body.silence) || '0', 10);
+  console.log(`🎙️ [Twilio Speech Received] User said: "${speech}" | Silence: ${silenceCount} | Confidence: ${req.body && req.body.Confidence}`);
 
-  // 1. Try real LLM if configured in environment
-  let resObj = await queryLLM(speech);
+  // Check if caller wants to end the call explicitly
+  const isEndCall = speech && /^(bye|alvida|tata|cut the call|call cut karo|phone rakho|disconnect|goodbye|hang up)\b/i.test(speech.trim());
+  if (isEndCall) {
+    res.type('text/xml');
+    return res.send(`<?xml version="1.0" encoding="UTF-8"?>
+<Response>
+  <Say voice="Polly.Kajal-Neural" language="hi-IN">Fuerte Developers se baat karne ke liye dhanyawad. Aapka din shubh ho!</Say>
+  <Hangup/>
+</Response>`);
+  }
 
-  // 2. Fall back to smart domain intelligence engine
-  if (!resObj) {
-    resObj = generateRiyaAnswer(speech);
+  let resObj = null;
+
+  if (speech && speech.trim()) {
+    // 1. Try real LLM (Groq) with rich Fuerte knowledge
+    resObj = await queryLLM(speech.trim());
+
+    // 2. Fall back to smart domain intelligence engine
+    if (!resObj) {
+      resObj = generateRiyaAnswer(speech.trim());
+    }
+  } else {
+    // Silence detected (user didn't say anything or paused)
+    if (silenceCount >= 3) {
+      // 3 consecutive silence timeouts (~25-30 seconds of total silence without caller speaking)
+      res.type('text/xml');
+      return res.send(`<?xml version="1.0" encoding="UTF-8"?>
+<Response>
+  <Say voice="Polly.Kajal-Neural" language="hi-IN">Lagta hai aap abhi uplabdh nahi hain. Agar aapko koi aur jankari chahiye toh humein dobara call kar sakte hain. Dhanyawad!</Say>
+  <Hangup/>
+</Response>`);
+    }
+
+    // Gentle re-prompt inside Gather so if user interrupts or starts speaking, Twilio catches it immediately!
+    const silencePrompts = [
+      "Kya aap line par hain? Main sun rahi hoon, aap araam se batayein.",
+      "Main aapki aawaz sunne ka intezaar kar rahi hoon. Fuerte Developers ya kisi bhi service ke baare mein aap pooch sakte hain.",
+      "Hello? Kya aap kuch poochna chahte hain? Main sun rahi hoon."
+    ];
+    resObj = {
+      text: silencePrompts[Math.min(silenceCount, silencePrompts.length - 1)],
+      voice: "Polly.Kajal-Neural",
+      lang: "hi-IN"
+    };
   }
 
   const cleanAnswer = resObj.text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+  const nextSilence = speech && speech.trim() ? 1 : silenceCount + 1;
 
   res.type('text/xml');
   res.send(`<?xml version="1.0" encoding="UTF-8"?>
 <Response>
-  <Gather input="speech" timeout="5" speechTimeout="auto" language="en-IN" action="${RIYA_ACTION_URL}" method="POST">
+  <Gather input="speech" timeout="8" speechTimeout="auto" language="en-IN" action="${RIYA_ACTION_URL}" method="POST">
     <Say voice="${resObj.voice}" language="${resObj.lang}">${cleanAnswer}</Say>
   </Gather>
-  <Say voice="${resObj.voice}" language="${resObj.lang}">Thank you for speaking with Nova.ai voice intelligence. Have a wonderful day!</Say>
+  <Redirect method="POST">${RIYA_ACTION_URL}?silence=${nextSilence}</Redirect>
 </Response>`);
 };
 
@@ -1135,11 +1243,12 @@ const handleVoiceCall = (req, res) => {
     type: 'web_call',
     prompt_dynamic_variables: {
       agent_name: CONFIG.assistantName,
-      company_name: CONFIG.brandName,
+      company_name: 'Fuerte Developers',
       assistant_name: CONFIG.assistantName,
-      company: 'Nova',
-      system_name: isDuplex ? 'Nova Duplex' : 'Nova Premium',
-      brand: CONFIG.brandName
+      company: 'Fuerte Developers',
+      system_name: isDuplex ? 'Fuerte Duplex Voice' : 'Fuerte Premium Voice',
+      brand: 'Fuerte Developers',
+      about_company: 'Fuerte Developers Pvt. Ltd. (fuertedevelopers.com) is India premier digital marketing, custom software development, and enterprise IT solutions company founded by Aditya Prakash and Pooja Gangwani. Headquartered in Rajkot (405 The Spire) with offices in Gurugram (806 The Platinum Tower) and Dubai. Services include SEO, Google Ads, Meta Ads, Web & App Development, Shopify, and SaaS products like Billing Sphere, FD CRM, BOTLens, Aapka Parking, and Aapka Care. Contact: +91 97240 00697, contact@fuertedevelopers.com.'
     }
   });
 
@@ -1198,10 +1307,11 @@ const handleCreateRoom = (req, res) => {
     type: 'web_call',
     prompt_dynamic_variables: {
       agent_name: CONFIG.assistantName,
-      company_name: CONFIG.brandName,
+      company_name: 'Fuerte Developers',
       assistant_name: CONFIG.assistantName,
-      company: 'Nova',
-      brand: CONFIG.brandName
+      company: 'Fuerte Developers',
+      brand: 'Fuerte Developers',
+      about_company: 'Fuerte Developers Pvt. Ltd. (fuertedevelopers.com) is India premier digital marketing, custom software development, and enterprise IT solutions company founded by Aditya Prakash and Pooja Gangwani. Headquartered in Rajkot (405 The Spire) with offices in Gurugram (806 The Platinum Tower) and Dubai. Services include SEO, Google Ads, Meta Ads, Web & App Development, Shopify, and SaaS products like Billing Sphere, FD CRM, BOTLens, Aapka Parking, and Aapka Care. Contact: +91 97240 00697, contact@fuertedevelopers.com.'
     }
   });
 
