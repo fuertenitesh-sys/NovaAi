@@ -454,7 +454,8 @@ Company Knowledge & Facts (Fuerte Developers):
 - Official Contact: Phone: +91 97240 00697, +91 79904 86477 | Email: contact@fuertedevelopers.com / info@fuertedevelopers.in.
 
 Speaking Guidelines:
-- Directly and accurately answer whatever the user asks. If asked about Fuerte Developers (services, founders, office, products, contact, pricing), provide the exact facts above. If asked about clothes, e-commerce, general business, math, jokes, or random questions, answer intelligently and conversationally.
+- Directly and accurately answer whatever the user asks. If asked about Fuerte Developers (services, founders, office, products, contact, pricing), provide the exact facts above.
+- NEVER refuse random or general questions. Answer ANY question (jokes, riddles, math, weather, shopping, clothes, coding, general facts, advice) warmly, intelligently, and directly.
 - Keep spoken answers to 1-2 concise, natural sentences (maximum 28 words).
 - If the caller speaks Hindi or Hinglish, reply in warm, natural conversational Hinglish. If English, reply in natural English.
 - Output ONLY plain spoken text. Never use markdown, asterisks, bullet points, hashtags, or quotation marks.`;
@@ -470,7 +471,7 @@ async function queryLLM(userSpeech) {
   if (!geminiKey && !groqKey && !openaiKey) return null;
 
   const controller = new AbortController();
-  const timeoutId = setTimeout(() => controller.abort(), 3500);
+  const timeoutId = setTimeout(() => controller.abort(), 7000);
 
   try {
     if (groqKey) {
@@ -899,9 +900,9 @@ function generateRiyaAnswer(query = '') {
     // Hindi Fallbacks (Rotated so it never repeats the same monotone paragraph)
     riyaFallbackCounter++;
     const hindiFallbacks = [
-      "Yeh ek dilchasp sawal hai! Main Nova.ai ki AI voice agent hu aur enterprises ke liye voice workflows handle karti hu. Aap hamari technology ya business automation me se kiske bare me aur janna chahte hain?",
-      "Maine aapki baat suni! Nova.ai par hum custom voice intelligence deploy karte hain jo 200 millisecond se kam samay me respond karti hai. Kya aap apne business me customer support automate karna chahte hain?",
-      "Zaroor! Main Nova.ai ke solutions ke bare me guide kar sakti hu. Aap hamare voice models, pricing, ya live demo ke bare me pooch sakte hain. Aapko kis cheez ki information chahiye?"
+      "Main Fuerte Developers se Riya bol rahi hoon. Hum digital marketing, websites aur mobile apps develop karte hain. Aap is baare mein kuch bhi pooch sakte hain.",
+      "Zaroor! Fuerte Developers ke baare mein ya aapke business growth ke baare mein batayein, main aapki kya madad kar sakti hoon?",
+      "Main sun rahi hoon! Fuerte Developers ki services, SEO, software ya office details ke baare mein aap araam se pooch sakte hain."
     ];
 
     return {
@@ -1134,9 +1135,9 @@ function generateRiyaAnswer(query = '') {
   // English Fallbacks (Rotated so it never repeats the same monotone paragraph)
   riyaFallbackCounter++;
   const englishFallbacks = [
-    "That is an interesting question! As Nova's autonomous voice agent, I can walk you through our sub-200ms voice technology, enterprise pricing, or custom CRM integrations. Which of those would you like to explore?",
-    "I hear you! At Nova.ai, our engineers build custom autonomous voice systems and enterprise workflows designed for mission-critical operations. What specific operational challenge is your business looking to solve?",
-    "Certainly! I can answer anything about Nova's voice intelligence, our multimodal vision systems, or our autonomous workforce tools. Would you like a quick overview of how we deploy voice agents for companies?"
+    "I'm Riya from Fuerte Developers. We specialize in digital marketing, web and mobile app development, and custom software. How can I assist your business today?",
+    "Certainly! At Fuerte Developers, we help businesses scale with SEO, paid ads, and custom web solutions. Feel free to ask about any of our services or products.",
+    "I'm here to help! Whether you need information about Fuerte Developers' software products like Billing Sphere, or want to discuss a new website or app, just let me know."
   ];
 
   return {
@@ -1155,9 +1156,8 @@ const handleTwimlRiya = (req, res) => {
   res.type('text/xml');
   res.send(`<?xml version="1.0" encoding="UTF-8"?>
 <Response>
-  <Gather input="speech" timeout="8" speechTimeout="auto" language="en-IN" action="${RIYA_ACTION_URL}" method="POST">
-    <Say voice="Polly.Kajal-Neural" language="hi-IN">Namaste! Main Fuerte Developers se Riya bol rahi hoon. Main aapki kya madad kar sakti hoon?</Say>
-  </Gather>
+  <Say voice="Polly.Kajal-Neural" language="hi-IN">Namaste! Main Fuerte Developers se Riya bol rahi hoon. Main aapki kya madad kar sakti hoon?</Say>
+  <Gather input="speech" timeout="7" speechTimeout="auto" language="hi-IN" action="${RIYA_ACTION_URL}" method="POST"/>
   <Redirect method="POST">${RIYA_ACTION_URL}?silence=1</Redirect>
 </Response>`);
 };
@@ -1215,13 +1215,13 @@ const handleTwimlRiyaRespond = async (req, res) => {
 
   const cleanAnswer = resObj.text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
   const nextSilence = speech && speech.trim() ? 1 : silenceCount + 1;
+  const gatherLang = (resObj && resObj.lang === 'en-US') ? 'en-IN' : 'hi-IN';
 
   res.type('text/xml');
   res.send(`<?xml version="1.0" encoding="UTF-8"?>
 <Response>
-  <Gather input="speech" timeout="8" speechTimeout="auto" language="en-IN" action="${RIYA_ACTION_URL}" method="POST">
-    <Say voice="${resObj.voice}" language="${resObj.lang}">${cleanAnswer}</Say>
-  </Gather>
+  <Say voice="${resObj.voice}" language="${resObj.lang}">${cleanAnswer}</Say>
+  <Gather input="speech" timeout="7" speechTimeout="auto" language="${gatherLang}" action="${RIYA_ACTION_URL}" method="POST"/>
   <Redirect method="POST">${RIYA_ACTION_URL}?silence=${nextSilence}</Redirect>
 </Response>`);
 };
@@ -1429,6 +1429,13 @@ app.get(['/privacy', '/privacy.html'], servePage('privacy.html'));
 app.use((req, res) => {
   res.status(404).sendFile(path.join(PUBLIC_DIR, 'index.html'));
 });
+
+// Keep-alive ping for Render free tier (prevents cold-sleep so calls answer immediately)
+setInterval(() => {
+  fetch('https://nova-ai-thlt.onrender.com/api/health')
+    .then(r => r.json())
+    .catch(() => {});
+}, 8 * 60 * 1000);
 
 // Start Server
 app.listen(PORT, () => {
