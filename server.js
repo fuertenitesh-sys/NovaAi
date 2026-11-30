@@ -457,7 +457,11 @@ Speaking Guidelines:
 - Directly and accurately answer whatever the user asks. If asked about Fuerte Developers (services, founders, office, products, contact, pricing), provide the exact facts above.
 - NEVER refuse random or general questions. Answer ANY question (jokes, riddles, math, weather, shopping, clothes, coding, general facts, advice) warmly, intelligently, and directly.
 - Keep spoken answers to 1-2 concise, natural sentences (maximum 28 words).
-- If the caller speaks Hindi or Hinglish, reply in warm, natural conversational Hinglish. If English, reply in natural English.
+- LANGUAGE POLICY (STRICT):
+  * Default language is ENGLISH. Always begin conversation in English and continue in English by default.
+  * If the caller speaks in English, ALWAYS reply in English!
+  * ONLY switch to Hindi / Hinglish if the caller explicitly asks to speak in Hindi (e.g. 'Can we speak in Hindi?', 'Hindi me bolo', 'Hindi me baat karo') OR if the caller speaks to you in Hindi.
+  * When speaking in Hindi, always use feminine self-referencing verbs: "main madad kar sakti hoon", "bata sakti hoon".
 - Output ONLY plain spoken text. Never use markdown, asterisks, bullet points, hashtags, or quotation marks.`;
 
 async function queryLLM(userSpeech) {
@@ -1156,8 +1160,8 @@ const handleTwimlRiya = (req, res) => {
   res.type('text/xml');
   res.send(`<?xml version="1.0" encoding="UTF-8"?>
 <Response>
-  <Say voice="Polly.Kajal-Neural" language="hi-IN">Namaste! Main Fuerte Developers se Riya bol rahi hoon. Main aapki kya madad kar sakti hoon?</Say>
-  <Gather input="speech" timeout="7" speechTimeout="auto" language="hi-IN" action="${RIYA_ACTION_URL}" method="POST"/>
+  <Say voice="Polly.Ruth-Generative" language="en-US">Hello! I'm Riya from Fuerte Developers. How can I assist your business today?</Say>
+  <Gather input="speech" timeout="7" speechTimeout="auto" language="en-IN" action="${RIYA_ACTION_URL}" method="POST"/>
   <Redirect method="POST">${RIYA_ACTION_URL}?silence=1</Redirect>
 </Response>`);
 };
@@ -1170,10 +1174,11 @@ const handleTwimlRiyaRespond = async (req, res) => {
   // Check if caller wants to end the call explicitly
   const isEndCall = speech && /^(bye|alvida|tata|cut the call|call cut karo|phone rakho|disconnect|goodbye|hang up)\b/i.test(speech.trim());
   if (isEndCall) {
+    const isHindiEnd = /alvida|tata|call cut karo|phone rakho/.test(speech.toLowerCase());
     res.type('text/xml');
     return res.send(`<?xml version="1.0" encoding="UTF-8"?>
 <Response>
-  <Say voice="Polly.Kajal-Neural" language="hi-IN">Fuerte Developers se baat karne ke liye dhanyawad. Aapka din shubh ho!</Say>
+  <Say voice="${isHindiEnd ? 'Polly.Kajal-Neural' : 'Polly.Ruth-Generative'}" language="${isHindiEnd ? 'hi-IN' : 'en-US'}">${isHindiEnd ? 'Fuerte Developers se baat karne ke liye dhanyawad. Aapka din shubh ho!' : 'Thank you for speaking with Fuerte Developers. Have a wonderful day ahead!'}</Say>
   <Hangup/>
 </Response>`);
   }
@@ -1195,21 +1200,21 @@ const handleTwimlRiyaRespond = async (req, res) => {
       res.type('text/xml');
       return res.send(`<?xml version="1.0" encoding="UTF-8"?>
 <Response>
-  <Say voice="Polly.Kajal-Neural" language="hi-IN">Lagta hai aap abhi uplabdh nahi hain. Agar aapko koi aur jankari chahiye toh humein dobara call kar sakte hain. Dhanyawad!</Say>
+  <Say voice="Polly.Ruth-Generative" language="en-US">It seems you might be busy right now. Please feel free to call us back anytime. Thank you and have a great day!</Say>
   <Hangup/>
 </Response>`);
     }
 
     // Gentle re-prompt inside Gather so if user interrupts or starts speaking, Twilio catches it immediately!
     const silencePrompts = [
-      "Kya aap line par hain? Main sun rahi hoon, aap araam se batayein.",
-      "Main aapki aawaz sunne ka intezaar kar rahi hoon. Fuerte Developers ya kisi bhi service ke baare mein aap pooch sakte hain.",
-      "Hello? Kya aap kuch poochna chahte hain? Main sun rahi hoon."
+      "Are you still on the line? I'm listening, please feel free to tell me how I can help.",
+      "I'm here to assist you! Feel free to ask anything about Fuerte Developers or our services.",
+      "Hello? Is there anything you'd like to ask? I'm right here."
     ];
     resObj = {
       text: silencePrompts[Math.min(silenceCount, silencePrompts.length - 1)],
-      voice: "Polly.Kajal-Neural",
-      lang: "hi-IN"
+      voice: "Polly.Ruth-Generative",
+      lang: "en-US"
     };
   }
 
