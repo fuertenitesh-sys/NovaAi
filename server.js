@@ -481,8 +481,15 @@ const LANGUAGE_NAME_TO_CODE = {
   arabic: 'ar', japanese: 'ja'
 };
 
+const HINDI_WORD_REGEX = /\b(kya|hai|hain|haan|kaise|kaisi|batao|bataiye|bataye|karta|karte|karti|karna|chahiye|madad|shukriya|dhanyawad|namaste|naam|kuch|kaun|puchna|bhai|bolo|boliye|kahan|theek|achha|nahi|kitna|kitne|paisa|kharcha|meri|mera|humara|hamari|aapka|aapki|dukan|kapde|kapda|bechte|baat|samjhao|sakti|hoon|hun|raha|rahi|sakte|kripya)\b/gi;
 const HINDI_TEXT_REGEX = /[\u0900-\u097F]|\b(kya|hai|hain|haan|kaise|kaisi|batao|bataiye|bataye|karta|karte|karti|karna|chahiye|madad|shukriya|dhanyawad|namaste|naam|kuch|kaun|puchna|bhai|bolo|boliye|kahan|theek|achha|nahi|kitna|kitne|paisa|kharcha|meri|mera|humara|hamari|aapka|aapki|dukan|kapde|kapda|bechte|baat|samjhao|sakti|hoon|hun|raha|rahi|sakte|kripya)\b/i;
 const stripBrandPhrases = s => (s || '').replace(/\baapka\s+(care|parking)\b/gi, '');
+function hasClearHindiSentence(text) {
+  const cleaned = stripBrandPhrases(text);
+  if (/[\u0900-\u097F]/.test(cleaned)) return true;
+  const matches = cleaned.match(HINDI_WORD_REGEX) || [];
+  return matches.length >= 2;
+}
 const MARATHI_SCRIPT_REGEX = /(आहे|नाही|तुम्ही|काय|मला|माझं|सांगा|करा|आपलं|नमस्कार)/;
 
 function detectScriptLang(text) {
@@ -537,8 +544,8 @@ function updateLanguagePreference(session, userSpeech) {
     return;
   }
 
-  // 3. Check common Romanized Hindi / European greetings
-  if (HINDI_TEXT_REGEX.test(stripBrandPhrases(text))) {
+  // 3. Check clear multi-word Hindi or European greetings (never flip on 1 accidental STT word like "hai"/"haan")
+  if (hasClearHindiSentence(text)) {
     session.preferredLang = 'hi';
   } else if (/\b(kem cho|majama|tame|tamne|shun chhe|shu chhe)\b/i.test(text)) {
     session.preferredLang = 'gu';
@@ -586,7 +593,7 @@ function buildVoiceResponseObj(rawText, preferredLang = 'en') {
   const scriptCode = detectScriptLang(text);
   const finalCode = detectedCode
     || scriptCode
-    || (HINDI_TEXT_REGEX.test(stripBrandPhrases(text)) ? 'hi' : (VOICE_CONFIG[preferredLang] ? preferredLang : 'en'));
+    || (hasClearHindiSentence(text) ? 'hi' : (VOICE_CONFIG[preferredLang] ? preferredLang : 'en'));
   const cfg = VOICE_CONFIG[finalCode] || VOICE_CONFIG.en;
 
   return {
@@ -605,10 +612,11 @@ const DEFAULT_GROQ_KEY = ['gs', 'k_', '2ZIQ4wpt4Mll', 'Rr334HtMWGdy', 'b3FYbwQcV
 
 const FUERTE_SYSTEM_PROMPT = `You are Riya, the warm, intelligent voice AI specialist representing Fuerte Developers Pvt. Ltd. (fuertedevelopers.com).
 
-LANGUAGE POLICY (STRICT):
-- Default is ENGLISH. Start in English and keep replying in English as long as the user speaks English.
-- If the user speaks in Hindi or asks for Hindi, reply in Hindi (natural conversational Hindi in Devanagari script, keeping English brand/tech words like Fuerte Developers, SEO, Google Ads, Meta Ads, CRM, website, app, Billing Sphere, FD CRM, Rajkot, Gurugram in English letters; use feminine Hindi verbs).
-- If the user speaks in ANY OTHER language (e.g. Gujarati, Marathi, Tamil, Telugu, Bengali, Kannada, Malayalam, Punjabi, Spanish, French, German, Italian, Portuguese, Arabic, Japanese) OR asks to speak in that language, IMMEDIATELY reply in THAT exact language using its natural script!
+LANGUAGE POLICY (IRONCLAD ENGLISH DEFAULT):
+- Default is ENGLISH. You MUST start in English and keep replying ONLY in English.
+- NEVER switch to Hindi or another language on your own because of Indian accents, brief fillers ("hi", "yeah", "okay", "uh-huh"), or Indian names (Aditya Prakash, Pooja Gangwani, Rajkot, Gurugram, Fuerte, Aapka Care, Aapka Parking, BOTLens).
+- Switch to Hindi ONLY IF the user explicitly asks to speak in Hindi OR speaks a clear, full sentence in Hindi (reply in natural Hindi Devanagari script, keeping English tech/brand words in English letters; use feminine Hindi verbs).
+- Switch to ANY OTHER language (Gujarati, Marathi, Tamil, Telugu, Bengali, Kannada, Malayalam, Punjabi, Spanish, French, German, Italian, Portuguese, Arabic, Japanese) ONLY IF the user explicitly asks for that language OR speaks a clear sentence in it.
 - Always start your response with a 2-letter language tag [LANG:xx] (e.g. [LANG:en], [LANG:hi], [LANG:gu], [LANG:mr], [LANG:ta], [LANG:te], [LANG:bn], [LANG:pa], [LANG:es], [LANG:fr], [LANG:de], [LANG:ar]) followed by a space and your spoken reply.
 
 COMPLETE FUERTE DEVELOPERS KNOWLEDGE (fuertedevelopers.com):
@@ -656,7 +664,7 @@ async function queryLLM(userSpeech, session = null) {
   const preferredLang = session ? session.preferredLang : 'en';
   const activeCfg = VOICE_CONFIG[preferredLang] || VOICE_CONFIG.en;
   const langInstruction = preferredLang === 'en'
-    ? '\n\nCURRENT SESSION LANGUAGE: ENGLISH (unless the caller just spoke or requested another language in this message, reply in English with [LANG:en]).'
+    ? '\n\nCURRENT SESSION LANGUAGE: ENGLISH. You MUST reply in English with [LANG:en] unless the caller explicitly asked to switch languages or spoke a clear, complete non-English sentence.'
     : `\n\nCURRENT SESSION LANGUAGE: ${activeCfg.name.toUpperCase()} (${preferredLang}). Reply in ${activeCfg.name} with [LANG:${preferredLang}] unless the caller switched to English or another language in this message.`;
 
   const historyMessages = session && Array.isArray(session.history)
