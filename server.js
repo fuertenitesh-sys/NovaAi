@@ -446,8 +446,23 @@ setInterval(() => {
 const INITIAL_GREETING = "Hello! I'm Riya from Fuerte Developers. How can I assist your business today?";
 
 const VOICE_CONFIG = {
-  en: { voice: 'Google.en-IN-Chirp3-HD-Aoede', lang: 'en-IN', gatherLang: 'en-IN' },
-  hi: { voice: 'Google.hi-IN-Chirp3-HD-Aoede', lang: 'hi-IN', gatherLang: 'hi-IN' }
+  en: { name: 'English', voice: 'Google.en-IN-Chirp3-HD-Aoede', lang: 'en-IN', gatherLang: 'en-IN', experimental: true },
+  hi: { name: 'Hindi', voice: 'Google.hi-IN-Chirp3-HD-Aoede', lang: 'hi-IN', gatherLang: 'hi-IN', experimental: true },
+  gu: { name: 'Gujarati', voice: null, lang: 'gu-IN', gatherLang: 'gu-IN', experimental: false },
+  mr: { name: 'Marathi', voice: null, lang: 'mr-IN', gatherLang: 'mr-IN', experimental: false },
+  ta: { name: 'Tamil', voice: null, lang: 'ta-IN', gatherLang: 'ta-IN', experimental: false },
+  te: { name: 'Telugu', voice: null, lang: 'te-IN', gatherLang: 'te-IN', experimental: false },
+  bn: { name: 'Bengali', voice: null, lang: 'bn-IN', gatherLang: 'bn-IN', experimental: false },
+  kn: { name: 'Kannada', voice: null, lang: 'kn-IN', gatherLang: 'kn-IN', experimental: false },
+  ml: { name: 'Malayalam', voice: null, lang: 'ml-IN', gatherLang: 'ml-IN', experimental: false },
+  pa: { name: 'Punjabi', voice: null, lang: 'pa-IN', gatherLang: 'pa-guru-IN', experimental: false },
+  es: { name: 'Spanish', voice: null, lang: 'es-ES', gatherLang: 'es-ES', experimental: true },
+  fr: { name: 'French', voice: null, lang: 'fr-FR', gatherLang: 'fr-FR', experimental: true },
+  de: { name: 'German', voice: null, lang: 'de-DE', gatherLang: 'de-DE', experimental: true },
+  it: { name: 'Italian', voice: null, lang: 'it-IT', gatherLang: 'it-IT', experimental: true },
+  pt: { name: 'Portuguese', voice: null, lang: 'pt-BR', gatherLang: 'pt-BR', experimental: true },
+  ar: { name: 'Arabic', voice: null, lang: 'ar-XA', gatherLang: 'ar-SA', experimental: false },
+  ja: { name: 'Japanese', voice: null, lang: 'ja-JP', gatherLang: 'ja-JP', experimental: true }
 };
 
 const TWILIO_SPEECH_HINTS = [
@@ -455,12 +470,33 @@ const TWILIO_SPEECH_HINTS = [
   'Billing Sphere', 'FD CRM', 'BOTLens', 'Be On Time', 'Aapka Parking', 'Aapka Care',
   'Rajkot', 'Gurugram', 'Dubai', 'digital marketing', 'SEO', 'Google Ads', 'Meta Ads',
   'Shopify', 'WooCommerce', 'Flutter', 'React Native', 'website', 'mobile app',
-  'Hindi', 'English', 'Hindi me baat karo', 'speak in Hindi', 'Riya', 'founder', 'services'
+  'Hindi', 'English', 'Gujarati', 'Marathi', 'Tamil', 'Telugu', 'Bengali', 'Punjabi', 'Spanish', 'French',
+  'Hindi me baat karo', 'speak in Hindi', 'Riya', 'founder', 'services'
 ].join(', ');
 
-const HINDI_REQUEST_REGEX = /\b(hindi me|hindi mein|hindi bolo|hindi me bolo|hindi me baat|speak in hindi|talk in hindi|hindi please|in hindi|hindi mein baat)\b/i;
-const ENGLISH_REQUEST_REGEX = /\b(speak in english|talk in english|english me|english mein|english please|switch to english|in english)\b/i;
+const LANGUAGE_NAME_TO_CODE = {
+  english: 'en', hindi: 'hi', gujarati: 'gu', marathi: 'mr', tamil: 'ta', telugu: 'te',
+  bengali: 'bn', bangla: 'bn', kannada: 'kn', malayalam: 'ml', punjabi: 'pa',
+  spanish: 'es', french: 'fr', german: 'de', italian: 'it', portuguese: 'pt',
+  arabic: 'ar', japanese: 'ja'
+};
+
 const HINDI_TEXT_REGEX = /[\u0900-\u097F]|\b(kya|hai|hain|haan|kaise|kaisi|batao|bataiye|bataye|karta|karte|karti|karna|chahiye|madad|shukriya|dhanyawad|namaste|naam|kuch|kaun|puchna|bhai|bolo|boliye|kahan|theek|achha|nahi|kitna|kitne|paisa|kharcha|meri|mera|humara|hamari|aapka|aapki|dukan|kapde|kapda|bechte|baat|samjhao|sakti|hoon|hun|raha|rahi|sakte|kripya)\b/i;
+const MARATHI_SCRIPT_REGEX = /(आहे|नाही|तुम्ही|काय|मला|माझं|सांगा|करा|आपलं|नमस्कार)/;
+
+function detectScriptLang(text) {
+  if (/[\u0A80-\u0AFF]/.test(text)) return 'gu';
+  if (/[\u0980-\u09FF]/.test(text)) return 'bn';
+  if (/[\u0A00-\u0A7F]/.test(text)) return 'pa';
+  if (/[\u0B80-\u0BFF]/.test(text)) return 'ta';
+  if (/[\u0C00-\u0C7F]/.test(text)) return 'te';
+  if (/[\u0C80-\u0CFF]/.test(text)) return 'kn';
+  if (/[\u0D00-\u0D7F]/.test(text)) return 'ml';
+  if (/[\u0600-\u06FF]/.test(text)) return 'ar';
+  if (/[\u3040-\u30FF\u4E00-\u9FAF]/.test(text)) return 'ja';
+  if (/[\u0900-\u097F]/.test(text)) return MARATHI_SCRIPT_REGEX.test(text) ? 'mr' : 'hi';
+  return null;
+}
 
 function getCallSession(callSid) {
   const key = callSid || 'default';
@@ -481,16 +517,44 @@ function getCallSession(callSid) {
 function updateLanguagePreference(session, userSpeech) {
   const text = (userSpeech || '').trim();
   if (!text) return;
-  if (ENGLISH_REQUEST_REGEX.test(text)) {
-    session.preferredLang = 'en';
-  } else if (HINDI_REQUEST_REGEX.test(text) || HINDI_TEXT_REGEX.test(text)) {
+
+  // 1. Check explicit request to speak/switch to a language (e.g. "speak in Gujarati", "Hindi me baat karo", "Spanish please")
+  const explicitMatch = text.match(/\b(?:speak|talk|reply|answer|switch|baat|bolo|bol|in)\s+(?:to\s+|in\s+)?(english|hindi|gujarati|marathi|tamil|telugu|bengali|bangla|kannada|malayalam|punjabi|spanish|french|german|italian|portuguese|arabic|japanese)\b/i)
+    || text.match(/\b(english|hindi|gujarati|marathi|tamil|telugu|bengali|bangla|kannada|malayalam|punjabi|spanish|french|german|italian|portuguese|arabic|japanese)\s+(?:me|mein|please|bolo|baat|bhasha)\b/i);
+  if (explicitMatch) {
+    const code = LANGUAGE_NAME_TO_CODE[explicitMatch[1].toLowerCase()];
+    if (code && VOICE_CONFIG[code]) {
+      session.preferredLang = code;
+      return;
+    }
+  }
+
+  // 2. Check non-Latin Unicode scripts
+  const scriptCode = detectScriptLang(text);
+  if (scriptCode && VOICE_CONFIG[scriptCode]) {
+    session.preferredLang = scriptCode;
+    return;
+  }
+
+  // 3. Check common Romanized Hindi / European greetings
+  if (HINDI_TEXT_REGEX.test(text)) {
     session.preferredLang = 'hi';
+  } else if (/\b(kem cho|majama|tame|tamne|shun chhe|shu chhe)\b/i.test(text)) {
+    session.preferredLang = 'gu';
+  } else if (/\b(kasa ahes|kase ahat|tumhi kase|kay mhanto)\b/i.test(text)) {
+    session.preferredLang = 'mr';
+  } else if (/\b(hola|buenos dias|como estas|hablas espanol|por favor|gracias)\b/i.test(text)) {
+    session.preferredLang = 'es';
+  } else if (/\b(bonjour|salut|comment allez|parlez vous|merci beaucoup)\b/i.test(text)) {
+    session.preferredLang = 'fr';
+  } else if (/\b(guten tag|wie geht es|sprechen sie deutsch|danke)\b/i.test(text)) {
+    session.preferredLang = 'de';
   }
 }
 
 function isEchoOfAssistant(speech, lastAssistantText) {
   if (!speech || !lastAssistantText) return false;
-  const norm = s => s.toLowerCase().replace(/[^a-z0-9\u0900-\u097F\s]/g, ' ').split(/\s+/).filter(Boolean);
+  const norm = s => s.toLowerCase().replace(/[^a-z0-9\u0900-\u0D7F\u0600-\u06FF\s]/g, ' ').split(/\s+/).filter(Boolean);
   const speechWords = norm(speech);
   const assistantWords = new Set(norm(lastAssistantText));
   if (speechWords.length < 4 || assistantWords.size === 0) return false;
@@ -500,6 +564,16 @@ function isEchoOfAssistant(speech, lastAssistantText) {
 
 function buildVoiceResponseObj(rawText, preferredLang = 'en') {
   let text = (rawText || '').replace(/<think>[\s\S]*?<\/think>/gi, '');
+
+  // Extract optional [LANG:xx] prefix emitted by LLM
+  let detectedCode = null;
+  const tagMatch = text.match(/^\s*\[LANG:([a-z]{2})\]\s*/i);
+  if (tagMatch) {
+    const code = tagMatch[1].toLowerCase();
+    if (VOICE_CONFIG[code]) detectedCode = code;
+    text = text.slice(tagMatch[0].length);
+  }
+
   text = text
     .replace(/[\u{1F300}-\u{1FAFF}\u{2600}-\u{27BF}]/gu, '')
     .replace(/[*#_`]/g, '')
@@ -508,13 +582,18 @@ function buildVoiceResponseObj(rawText, preferredLang = 'en') {
     .trim();
   if (!text) return null;
 
-  const isHindiReply = /[\u0900-\u097F]/.test(text) || (preferredLang === 'hi' && HINDI_TEXT_REGEX.test(text)) || HINDI_TEXT_REGEX.test(text);
-  const cfg = isHindiReply ? VOICE_CONFIG.hi : VOICE_CONFIG.en;
+  const scriptCode = detectScriptLang(text);
+  const finalCode = detectedCode
+    || scriptCode
+    || (HINDI_TEXT_REGEX.test(text) ? 'hi' : (VOICE_CONFIG[preferredLang] ? preferredLang : 'en'));
+  const cfg = VOICE_CONFIG[finalCode] || VOICE_CONFIG.en;
+
   return {
     text,
+    langCode: finalCode,
     voice: cfg.voice,
     lang: cfg.lang,
-    gatherLang: preferredLang === 'hi' ? 'hi-IN' : cfg.gatherLang
+    gatherLang: cfg.gatherLang
   };
 }
 
@@ -525,10 +604,11 @@ const DEFAULT_GROQ_KEY = ['gs', 'k_', '2ZIQ4wpt4Mll', 'Rr334HtMWGdy', 'b3FYbwQcV
 
 const FUERTE_SYSTEM_PROMPT = `You are Riya, the warm, intelligent voice AI specialist representing Fuerte Developers (fuertedevelopers.com).
 
-LANGUAGE POLICY:
-- Default is ENGLISH. Start in English and keep speaking English as long as the user speaks English.
-- ONLY switch to Hindi if the user asks for Hindi ("Hindi me baat karo", "Hindi me bolo", "speak in Hindi") or speaks Hindi. Once switched, stay in Hindi until asked to switch to English.
-- In Hindi: write natural conversational Hindi in Devanagari script, keeping English brand/tech words (Fuerte Developers, SEO, Google Ads, Meta Ads, CRM, website, app, Billing Sphere, FD CRM, Rajkot, Gurugram) in English letters. Always use feminine Hindi verbs ("मैं मदद कर सकती हूँ").
+LANGUAGE POLICY (STRICT):
+- Default is ENGLISH. Start in English and keep replying in English as long as the user speaks English.
+- If the user speaks in Hindi or asks for Hindi, reply in Hindi (natural conversational Hindi in Devanagari script, keeping English brand/tech words like Fuerte Developers, SEO, Google Ads, Meta Ads, CRM, website, app, Billing Sphere, FD CRM, Rajkot, Gurugram in English letters; use feminine Hindi verbs).
+- If the user speaks in ANY OTHER language (e.g. Gujarati, Marathi, Tamil, Telugu, Bengali, Kannada, Malayalam, Punjabi, Spanish, French, German, Italian, Portuguese, Arabic, Japanese) OR asks to speak in that language, IMMEDIATELY reply in THAT exact language using its natural script!
+- Always start your response with a 2-letter language tag [LANG:xx] (e.g. [LANG:en], [LANG:hi], [LANG:gu], [LANG:mr], [LANG:ta], [LANG:te], [LANG:bn], [LANG:pa], [LANG:es], [LANG:fr], [LANG:de], [LANG:ar]) followed by a space and your spoken reply.
 
 FUERTE DEVELOPERS FACTS:
 - Company: Fuerte Developers Pvt. Ltd. (fuertedevelopers.com / fuertedevelopers.in) — India's premier digital marketing, custom software, and enterprise IT company.
@@ -554,9 +634,10 @@ async function queryLLM(userSpeech, session = null) {
   if (!geminiKey && !groqKey && !openaiKey) return null;
 
   const preferredLang = session ? session.preferredLang : 'en';
-  const langInstruction = preferredLang === 'hi'
-    ? '\n\nACTIVE LANGUAGE: HINDI (Devanagari script for Hindi, English letters for brand/tech words).'
-    : '\n\nACTIVE LANGUAGE: ENGLISH (Reply ONLY in clear, natural English).';
+  const activeCfg = VOICE_CONFIG[preferredLang] || VOICE_CONFIG.en;
+  const langInstruction = preferredLang === 'en'
+    ? '\n\nCURRENT SESSION LANGUAGE: ENGLISH (unless the caller just spoke or requested another language in this message, reply in English with [LANG:en]).'
+    : `\n\nCURRENT SESSION LANGUAGE: ${activeCfg.name.toUpperCase()} (${preferredLang}). Reply in ${activeCfg.name} with [LANG:${preferredLang}] unless the caller switched to English or another language in this message.`;
 
   const historyMessages = session && Array.isArray(session.history)
     ? session.history.slice(-6)
@@ -1217,13 +1298,20 @@ function escapeXml(str) {
   return String(str || '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 }
 
-function buildGatherTwiml({ sayText, voice, sayLang, gatherLang, nextSilence }) {
+function buildSayAttrs(voice, lang) {
+  return voice ? `voice="${voice}" language="${lang}"` : `language="${lang}"`;
+}
+
+function buildGatherTwiml({ sayText, voice, sayLang, gatherLang, nextSilence, experimental = true }) {
   const sayBlock = sayText
-    ? `\n    <Say voice="${voice}" language="${sayLang}">${escapeXml(sayText)}</Say>`
+    ? `\n    <Say ${buildSayAttrs(voice, sayLang)}>${escapeXml(sayText)}</Say>`
     : '';
+  const modelAttrs = experimental
+    ? `speechTimeout="2" speechModel="experimental_conversations" `
+    : `speechTimeout="auto" `;
   return `<?xml version="1.0" encoding="UTF-8"?>
 <Response>
-  <Gather input="speech" timeout="8" speechTimeout="2" speechModel="experimental_conversations" language="${gatherLang}" hints="${escapeXml(TWILIO_SPEECH_HINTS)}" action="${RIYA_ACTION_URL}" method="POST">${sayBlock}
+  <Gather input="speech" timeout="8" ${modelAttrs}language="${gatherLang}" hints="${escapeXml(TWILIO_SPEECH_HINTS)}" action="${RIYA_ACTION_URL}" method="POST">${sayBlock}
   </Gather>
   <Redirect method="POST">${RIYA_ACTION_URL}?silence=${nextSilence}</Redirect>
 </Response>`;
@@ -1260,15 +1348,17 @@ const handleTwimlRiyaRespond = async (req, res) => {
   console.log(`🎙️ [Twilio Speech Received] CallSid=${callSid || 'none'} | Lang=${session.preferredLang} | User="${speech}" | Silence=${silenceCount}`);
 
   // Ignore accidental speakerphone echo of Riya's own voice while <Say> is inside <Gather>
+  const activeCfg = VOICE_CONFIG[session.preferredLang] || VOICE_CONFIG.en;
   if (speech && isEchoOfAssistant(speech, session.lastAssistantText)) {
     console.log(`🔇 [Echo Ignored] Filtered assistant echo: "${speech}"`);
     res.type('text/xml');
     return res.send(buildGatherTwiml({
       sayText: null,
-      voice: VOICE_CONFIG[session.preferredLang].voice,
-      sayLang: VOICE_CONFIG[session.preferredLang].lang,
-      gatherLang: VOICE_CONFIG[session.preferredLang].gatherLang,
-      nextSilence: silenceCount
+      voice: activeCfg.voice,
+      sayLang: activeCfg.lang,
+      gatherLang: activeCfg.gatherLang,
+      nextSilence: silenceCount,
+      experimental: activeCfg.experimental
     }));
   }
 
@@ -1284,7 +1374,7 @@ const handleTwimlRiyaRespond = async (req, res) => {
     res.type('text/xml');
     return res.send(`<?xml version="1.0" encoding="UTF-8"?>
 <Response>
-  <Say voice="${endCfg.voice}" language="${endCfg.lang}">${escapeXml(endText)}</Say>
+  <Say ${buildSayAttrs(endCfg.voice, endCfg.lang)}>${escapeXml(endText)}</Say>
   <Hangup/>
 </Response>`);
   }
@@ -1301,6 +1391,11 @@ const handleTwimlRiyaRespond = async (req, res) => {
     // 2. Fall back to domain intelligence engine respecting preferredLang
     if (!resObj) {
       resObj = generateRiyaAnswer(cleanSpeech, session.preferredLang);
+    }
+
+    // Persist LLM-detected language choice for subsequent turns in this call
+    if (resObj.langCode && VOICE_CONFIG[resObj.langCode]) {
+      session.preferredLang = resObj.langCode;
     }
 
     // Store conversation turn for natural follow-up context
@@ -1321,7 +1416,7 @@ const handleTwimlRiyaRespond = async (req, res) => {
       res.type('text/xml');
       return res.send(`<?xml version="1.0" encoding="UTF-8"?>
 <Response>
-  <Say voice="${endCfg.voice}" language="${endCfg.lang}">${escapeXml(timeoutText)}</Say>
+  <Say ${buildSayAttrs(endCfg.voice, endCfg.lang)}>${escapeXml(timeoutText)}</Say>
   <Hangup/>
 </Response>`);
     }
@@ -1343,6 +1438,7 @@ const handleTwimlRiyaRespond = async (req, res) => {
     const cfg = isHi ? VOICE_CONFIG.hi : VOICE_CONFIG.en;
     resObj = {
       text: promptText,
+      langCode: isHi ? 'hi' : 'en',
       voice: cfg.voice,
       lang: cfg.lang,
       gatherLang: cfg.gatherLang
@@ -1350,7 +1446,8 @@ const handleTwimlRiyaRespond = async (req, res) => {
   }
 
   const nextSilence = speech && speech.trim() ? 0 : silenceCount + 1;
-  const gatherLang = resObj.gatherLang || (session.preferredLang === 'hi' ? 'hi-IN' : 'en-IN');
+  const finalCfg = VOICE_CONFIG[resObj.langCode || session.preferredLang] || VOICE_CONFIG.en;
+  const gatherLang = resObj.gatherLang || finalCfg.gatherLang;
 
   res.type('text/xml');
   res.send(buildGatherTwiml({
@@ -1358,7 +1455,8 @@ const handleTwimlRiyaRespond = async (req, res) => {
     voice: resObj.voice,
     sayLang: resObj.lang,
     gatherLang,
-    nextSilence
+    nextSilence,
+    experimental: finalCfg.experimental
   }));
 };
 
