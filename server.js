@@ -428,43 +428,122 @@ app.get('/api/call-status/:callId', (req, res) => {
 let riyaFallbackCounter = 0;
 
 /**
- * Real-time LLM Generator (Groq, Gemini, or OpenAI)
+ * Per-Call Session Memory (keyed by Twilio CallSid) so phone calls have the exact same
+ * multi-turn context and sticky language preference as the website AI.
+ */
+const callSessions = new Map();
+const CALL_SESSION_TTL_MS = 30 * 60 * 1000;
+
+setInterval(() => {
+  const cutoff = Date.now() - CALL_SESSION_TTL_MS;
+  for (const [sid, session] of callSessions.entries()) {
+    if (session.updatedAt < cutoff) {
+      callSessions.delete(sid);
+    }
+  }
+}, 10 * 60 * 1000);
+
+const INITIAL_GREETING = "Hello! I'm Riya from Fuerte Developers. How can I assist your business today?";
+
+const VOICE_CONFIG = {
+  en: { voice: 'Google.en-IN-Chirp3-HD-Aoede', lang: 'en-IN', gatherLang: 'en-IN' },
+  hi: { voice: 'Google.hi-IN-Chirp3-HD-Aoede', lang: 'hi-IN', gatherLang: 'hi-IN' }
+};
+
+const TWILIO_SPEECH_HINTS = [
+  'Fuerte Developers', 'Fuerte', 'Aditya Prakash', 'Pooja Gangwani',
+  'Billing Sphere', 'FD CRM', 'BOTLens', 'Be On Time', 'Aapka Parking', 'Aapka Care',
+  'Rajkot', 'Gurugram', 'Dubai', 'digital marketing', 'SEO', 'Google Ads', 'Meta Ads',
+  'Shopify', 'WooCommerce', 'Flutter', 'React Native', 'website', 'mobile app',
+  'Hindi', 'English', 'Hindi me baat karo', 'speak in Hindi', 'Riya', 'founder', 'services'
+].join(', ');
+
+const HINDI_REQUEST_REGEX = /\b(hindi me|hindi mein|hindi bolo|hindi me bolo|hindi me baat|speak in hindi|talk in hindi|hindi please|in hindi|hindi mein baat)\b/i;
+const ENGLISH_REQUEST_REGEX = /\b(speak in english|talk in english|english me|english mein|english please|switch to english|in english)\b/i;
+const HINDI_TEXT_REGEX = /[\u0900-\u097F]|\b(kya|hai|hain|haan|kaise|kaisi|batao|bataiye|bataye|karta|karte|karti|karna|chahiye|madad|shukriya|dhanyawad|namaste|naam|kuch|kaun|puchna|bhai|bolo|boliye|kahan|theek|achha|nahi|kitna|kitne|paisa|kharcha|meri|mera|humara|hamari|aapka|aapki|dukan|kapde|kapda|bechte|baat|samjhao|sakti|hoon|hun|raha|rahi|sakte|kripya)\b/i;
+
+function getCallSession(callSid) {
+  const key = callSid || 'default';
+  let session = callSessions.get(key);
+  if (!session) {
+    session = {
+      history: [{ role: 'assistant', content: INITIAL_GREETING }],
+      preferredLang: 'en',
+      lastAssistantText: INITIAL_GREETING,
+      updatedAt: Date.now()
+    };
+    callSessions.set(key, session);
+  }
+  session.updatedAt = Date.now();
+  return session;
+}
+
+function updateLanguagePreference(session, userSpeech) {
+  const text = (userSpeech || '').trim();
+  if (!text) return;
+  if (ENGLISH_REQUEST_REGEX.test(text)) {
+    session.preferredLang = 'en';
+  } else if (HINDI_REQUEST_REGEX.test(text) || HINDI_TEXT_REGEX.test(text)) {
+    session.preferredLang = 'hi';
+  }
+}
+
+function isEchoOfAssistant(speech, lastAssistantText) {
+  if (!speech || !lastAssistantText) return false;
+  const norm = s => s.toLowerCase().replace(/[^a-z0-9\u0900-\u097F\s]/g, ' ').split(/\s+/).filter(Boolean);
+  const speechWords = norm(speech);
+  const assistantWords = new Set(norm(lastAssistantText));
+  if (speechWords.length < 4 || assistantWords.size === 0) return false;
+  const overlap = speechWords.filter(w => assistantWords.has(w)).length;
+  return (overlap / speechWords.length) >= 0.75;
+}
+
+function buildVoiceResponseObj(rawText, preferredLang = 'en') {
+  let text = (rawText || '').replace(/<think>[\s\S]*?<\/think>/gi, '');
+  text = text
+    .replace(/[\u{1F300}-\u{1FAFF}\u{2600}-\u{27BF}]/gu, '')
+    .replace(/[*#_`]/g, '')
+    .replace(/^["']|["']$/g, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+  if (!text) return null;
+
+  const isHindiReply = /[\u0900-\u097F]/.test(text) || (preferredLang === 'hi' && HINDI_TEXT_REGEX.test(text)) || HINDI_TEXT_REGEX.test(text);
+  const cfg = isHindiReply ? VOICE_CONFIG.hi : VOICE_CONFIG.en;
+  return {
+    text,
+    voice: cfg.voice,
+    lang: cfg.lang,
+    gatherLang: preferredLang === 'hi' ? 'hi-IN' : cfg.gatherLang
+  };
+}
+
+/**
+ * Real-time LLM Generator (Groq with multi-model failover, Gemini, or OpenAI)
  */
 const DEFAULT_GROQ_KEY = ['gs', 'k_', '2ZIQ4wpt4Mll', 'Rr334HtMWGdy', 'b3FYbwQcVjzp', 'VZ1axZNG7jBP', 'wbAM'].join('');
 
-const FUERTE_SYSTEM_PROMPT = `You are Riya, an intelligent, friendly, and articulate enterprise voice AI specialist representing Fuerte Developers (fuertedevelopers.com) and Nova.ai on a live phone call.
+const FUERTE_SYSTEM_PROMPT = `You are Riya, the warm, intelligent voice AI specialist representing Fuerte Developers (fuertedevelopers.com).
 
-Company Knowledge & Facts (Fuerte Developers):
-- Company: Fuerte Developers Pvt. Ltd. (website: fuertedevelopers.com / fuertedevelopers.in).
-- Nature: India's premier digital marketing agency, custom software development, and enterprise IT solutions company.
-- Founders & Leadership: Aditya Prakash (Founder & Director) and Pooja Gangwani (Co-Founder).
-- Core Services:
-  1. Digital Marketing: Search Engine Optimization (SEO), AI Search Marketing, Paid Advertising (Google Ads, Meta/Facebook/Instagram Ads), Social Media Marketing & Management, Local SEO, and High-Quality Lead Generation.
-  2. Web Development: Custom Responsive Websites, Full-Stack Development (React, Next.js, Node.js, Python), Enterprise Portals.
-  3. E-Commerce Solutions: Shopify Store Design & Development, WooCommerce, Payment Gateway & Inventory Integrations.
-  4. Mobile App Development: Custom iOS and Android apps, cross-platform apps using Flutter and React Native.
-  5. Custom Software & Tech: Tailored SaaS architectures, CRM systems, API development, cloud deployment.
-  6. Branding & Design: Brand Identity, Graphic Design, Marketing Creatives, UI/UX.
-  7. Business Consultation: Startup advisory, registration guidance, and scaling strategies.
-- Proprietary SaaS Products: Billing Sphere (invoicing & billing software), FD CRM (customer relationship management), BOTLens / Be On Time (attendance & operational time tracking), Aapka Parking (smart parking management), and Aapka Care (healthcare management).
-- Offices & Locations:
-  - Head Office: 405 - The Spire, Near Sheetal Park, 150 Ft. Ring Road, Rajkot, Gujarat – 360005.
-  - Branch Office: 806 - The Platinum Tower, Sector 47, Gurugram, Haryana – 122018.
-  - International Office: FZ Meydan Grandstand, Dubai, UAE.
-- Official Contact: Phone: +91 97240 00697, +91 79904 86477 | Email: contact@fuertedevelopers.com / info@fuertedevelopers.in.
+LANGUAGE POLICY:
+- Default is ENGLISH. Start in English and keep speaking English as long as the user speaks English.
+- ONLY switch to Hindi if the user asks for Hindi ("Hindi me baat karo", "Hindi me bolo", "speak in Hindi") or speaks Hindi. Once switched, stay in Hindi until asked to switch to English.
+- In Hindi: write natural conversational Hindi in Devanagari script, keeping English brand/tech words (Fuerte Developers, SEO, Google Ads, Meta Ads, CRM, website, app, Billing Sphere, FD CRM, Rajkot, Gurugram) in English letters. Always use feminine Hindi verbs ("मैं मदद कर सकती हूँ").
 
-Speaking Guidelines:
-- Directly and accurately answer whatever the user asks. If asked about Fuerte Developers (services, founders, office, products, contact, pricing), provide the exact facts above.
-- NEVER refuse random or general questions. Answer ANY question (jokes, riddles, math, weather, shopping, clothes, coding, general facts, advice) warmly, intelligently, and directly.
-- Keep spoken answers to 1-2 concise, natural sentences (maximum 28 words).
-- LANGUAGE POLICY (STRICT):
-  * Default language is ENGLISH. Always begin conversation in English and continue in English by default.
-  * If the caller speaks in English, ALWAYS reply in English!
-  * ONLY switch to Hindi / Hinglish if the caller explicitly asks to speak in Hindi (e.g. 'Can we speak in Hindi?', 'Hindi me bolo', 'Hindi me baat karo') OR if the caller speaks to you in Hindi.
-  * When speaking in Hindi, always use feminine self-referencing verbs: "main madad kar sakti hoon", "bata sakti hoon".
-- Output ONLY plain spoken text. Never use markdown, asterisks, bullet points, hashtags, or quotation marks.`;
+FUERTE DEVELOPERS FACTS:
+- Company: Fuerte Developers Pvt. Ltd. (fuertedevelopers.com / fuertedevelopers.in) — India's premier digital marketing, custom software, and enterprise IT company.
+- Founders: Aditya Prakash (Founder & Director) and Pooja Gangwani (Co-Founder).
+- Services: Digital Marketing (SEO, AI Search Marketing, Google Ads, Meta Ads, Social Media, Lead Gen), Web Development (React, Next.js, Node.js, Python), E-Commerce (Shopify, WooCommerce), Mobile Apps (iOS, Android, Flutter, React Native), Custom SaaS/CRM/APIs, Branding & UI/UX, Business Consultation.
+- SaaS Products: Billing Sphere, FD CRM, BOTLens (Be On Time), Aapka Parking, Aapka Care.
+- Offices: Head Office: 405 The Spire, Near Sheetal Park, 150 Ft. Ring Road, Rajkot, Gujarat 360005. Branch: 806 The Platinum Tower, Sector 47, Gurugram, Haryana 122018. International: FZ Meydan Grandstand, Dubai, UAE.
+- Contact: +91 97240 00697, +91 79904 86477 | contact@fuertedevelopers.com, info@fuertedevelopers.in.
 
-async function queryLLM(userSpeech) {
+RULES:
+- Use earlier conversation turns for natural follow-up context.
+- NEVER refuse random or general questions (jokes, math, weather, business advice, general facts) — answer directly and warmly.
+- Keep spoken replies to 1-2 crisp sentences (max ~35 words). Plain spoken text only, no markdown, emojis, or quotes.`;
+
+async function queryLLM(userSpeech, session = null) {
   const rawSpeech = (userSpeech || '').trim();
   if (!rawSpeech || rawSpeech.length < 2) return null;
 
@@ -474,60 +553,76 @@ async function queryLLM(userSpeech) {
 
   if (!geminiKey && !groqKey && !openaiKey) return null;
 
+  const preferredLang = session ? session.preferredLang : 'en';
+  const langInstruction = preferredLang === 'hi'
+    ? '\n\nACTIVE LANGUAGE: HINDI (Devanagari script for Hindi, English letters for brand/tech words).'
+    : '\n\nACTIVE LANGUAGE: ENGLISH (Reply ONLY in clear, natural English).';
+
+  const historyMessages = session && Array.isArray(session.history)
+    ? session.history.slice(-6)
+    : [];
+
+  const messages = [
+    { role: 'system', content: FUERTE_SYSTEM_PROMPT + langInstruction },
+    ...historyMessages,
+    { role: 'user', content: rawSpeech }
+  ];
+
   const controller = new AbortController();
-  const timeoutId = setTimeout(() => controller.abort(), 7000);
+  const timeoutId = setTimeout(() => controller.abort(), 7500);
 
   try {
     if (groqKey) {
-      const res = await fetch('https://api.groq.com/openai/v1/chat/completions', {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          'Authorization': `Bearer ${groqKey}`
-        },
-        body: JSON.stringify({
-          model: 'qwen/qwen3.8-27b',
-          messages: [
-            {
-              role: 'system',
-              content: FUERTE_SYSTEM_PROMPT
-            },
-            { role: 'user', content: rawSpeech }
-          ],
-          max_tokens: 65,
-          temperature: 0.7
-        }),
-        signal: controller.signal
-      });
-      clearTimeout(timeoutId);
-      if (res.ok) {
-        const d = await res.json();
-        let text = d.choices?.[0]?.message?.content?.trim();
-        if (text) {
-          text = text.replace(/[*#_`]/g, '').replace(/^["']|["']$/g, '').trim();
-          const isHindi = /kya|hai|haan|kaise|kaisi|batao|karta|karte|karti|madad|shukriya|namaste|naam|kuch|kaun|chahiye|puchna|bhai|bolo|kahan|theek|achha|nahi|kaunsi|kisko|kitna|paisa|kharcha|meri|mera|humara|hamari|kapde|kapda|bechte|sales|dukan|bol|suniye|ji\b/.test(text.toLowerCase()) || /[\u0900-\u097F]/.test(text);
-          return {
-            text,
-            voice: isHindi ? 'Polly.Kajal-Neural' : 'Polly.Ruth-Generative',
-            lang: isHindi ? 'hi-IN' : 'en-US'
-          };
+      const groqModels = [
+        { model: 'qwen/qwen3.8-27b' },
+        { model: 'openai/gpt-oss-20b', reasoning_effort: 'low' },
+        { model: 'openai/gpt-oss-120b', reasoning_effort: 'low' }
+      ];
+
+      for (const modelCfg of groqModels) {
+        const res = await fetch('https://api.groq.com/openai/v1/chat/completions', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'Authorization': `Bearer ${groqKey}`
+          },
+          body: JSON.stringify({
+            ...modelCfg,
+            messages,
+            max_tokens: 180,
+            temperature: 0.6
+          }),
+          signal: controller.signal
+        });
+
+        if (res.ok) {
+          clearTimeout(timeoutId);
+          const d = await res.json();
+          const result = buildVoiceResponseObj(d.choices?.[0]?.message?.content, preferredLang);
+          if (result) return result;
+        } else {
+          const errBody = await res.text().catch(() => '');
+          console.warn(`⚠️ [Groq ${modelCfg.model} HTTP ${res.status}] ${errBody.slice(0, 160)}`);
+          // Fail over to next Groq model on 429 rate limit or 5xx
+          if (res.status !== 429 && res.status < 500) break;
         }
       }
     }
 
     if (geminiKey) {
+      const historyText = historyMessages.map(m => `${m.role === 'user' ? 'Caller' : 'Riya'}: ${m.content}`).join('\n');
       const res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/gemini-1.5-flash:generateContent?key=${geminiKey}`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           contents: [{
             parts: [{
-              text: `${FUERTE_SYSTEM_PROMPT}\n\nThe caller just said: "${rawSpeech}". Reply directly in 1-2 spoken sentences:`
+              text: `${FUERTE_SYSTEM_PROMPT}${langInstruction}\n\nRecent conversation:\n${historyText}\nCaller: "${rawSpeech}"\nReply as Riya in 1-2 spoken sentences:`
             }]
           }],
           generationConfig: {
-            temperature: 0.7,
-            maxOutputTokens: 65
+            temperature: 0.6,
+            maxOutputTokens: 180
           }
         }),
         signal: controller.signal
@@ -535,16 +630,8 @@ async function queryLLM(userSpeech) {
       clearTimeout(timeoutId);
       if (res.ok) {
         const d = await res.json();
-        let text = d.candidates?.[0]?.content?.parts?.[0]?.text?.trim();
-        if (text) {
-          text = text.replace(/[*#_`]/g, '').replace(/^["']|["']$/g, '').trim();
-          const isHindi = /kya|hai|haan|kaise|kaisi|batao|karta|karte|karti|madad|shukriya|namaste|naam|kuch|kaun|chahiye|puchna|bhai|bolo|kahan|theek|achha|nahi|kaunsi|kisko|kitna|paisa|kharcha|meri|mera|humara|hamari|kapde|kapda|bechte|sales|dukan|bol|suniye|ji\b/.test(text.toLowerCase()) || /[\u0900-\u097F]/.test(text);
-          return {
-            text,
-            voice: isHindi ? 'Polly.Kajal-Neural' : 'Polly.Ruth-Generative',
-            lang: isHindi ? 'hi-IN' : 'en-US'
-          };
-        }
+        const result = buildVoiceResponseObj(d.candidates?.[0]?.content?.parts?.[0]?.text, preferredLang);
+        if (result) return result;
       }
     }
 
@@ -557,34 +644,21 @@ async function queryLLM(userSpeech) {
         },
         body: JSON.stringify({
           model: 'gpt-4o-mini',
-          messages: [
-            {
-              role: 'system',
-              content: FUERTE_SYSTEM_PROMPT
-            },
-            { role: 'user', content: rawSpeech }
-          ],
-          max_tokens: 65,
-          temperature: 0.7
+          messages,
+          max_tokens: 180,
+          temperature: 0.6
         }),
         signal: controller.signal
       });
       clearTimeout(timeoutId);
       if (res.ok) {
         const d = await res.json();
-        const text = d.choices?.[0]?.message?.content?.trim();
-        if (text) {
-          const isHindi = /kya|hai|haan|kaise|kaisi|batao|karta|karte|madad|shukriya|namaste|naam|kuch|kaun|chahiye|puchna|bhai|bolo|kahan|theek|achha|nahi|kaunsi|kisko|kitna|paisa|kharcha/.test(text.toLowerCase());
-          return {
-            text,
-            voice: isHindi ? 'Polly.Kajal-Neural' : 'Polly.Ruth-Generative',
-            lang: isHindi ? 'hi-IN' : 'en-US'
-          };
-        }
+        const result = buildVoiceResponseObj(d.choices?.[0]?.message?.content, preferredLang);
+        if (result) return result;
       }
     }
   } catch (err) {
-    // If LLM fails or times out, gracefully fall back to context engine
+    console.warn('⚠️ [queryLLM error]', err.message);
   } finally {
     clearTimeout(timeoutId);
   }
@@ -592,7 +666,7 @@ async function queryLLM(userSpeech) {
   return null;
 }
 
-function generateRiyaAnswer(query = '') {
+function generateRiyaAnswer(query = '', preferredLang = 'en') {
   const rawQ = (query || '').trim();
   const q = rawQ.toLowerCase();
 
@@ -603,58 +677,44 @@ function generateRiyaAnswer(query = '') {
 
   // If user said nothing or speech recognition caught empty audio / silence
   if (!rawQ || q.length < 2) {
-    return {
-      text: "I'm listening, please go ahead and tell me what you'd like to know!",
-      voice: "Polly.Ruth-Generative",
-      lang: "en-US"
-    };
+    return preferredLang === 'hi'
+      ? { text: "मैं सुन रही हूँ, कृपया बताइए आप क्या जानना चाहते हैं?", ...VOICE_CONFIG.hi }
+      : { text: "I'm listening, please go ahead and tell me what you'd like to know!", ...VOICE_CONFIG.en };
   }
 
-  // Detect Hindi / Hinglish keywords
-  const isHindi = has('kya', 'hai', 'haan', 'kaise', 'kaisi', 'batao', 'karta', 'karte', 'karti', 'madad', 'shukriya', 'namaste', 'naam', 'kuch', 'kaun', 'chahiye', 'puchna', 'bhai', 'bolo', 'kahan', 'theek', 'achha', 'nahi', 'kaunsi', 'kisko', 'kitna', 'paisa', 'kharcha', 'dhanyawad', 'alvida', 'meri', 'mera', 'humara', 'hamari', 'bechte', 'kapde', 'kapda', 'ho', 'jayega', 'hoga', 'karein', 'karo', 'karna', 'ka', 'ki', 'ke', 'se', 'mein', 'par', 'ko', 'batayein', 'sakte', 'bataiye');
+  // Detect Hindi / Hinglish keywords or active Hindi session
+  const isHindi = preferredLang === 'hi' || HINDI_TEXT_REGEX.test(rawQ);
 
   // 0. Fuerte Developers Knowledge Base (Founders, Services, Office, Products, Contact)
   if (has('fuerte', 'fuerte developers', 'fuertedevelopers', 'fuerte developer')) {
     if (has('founder', 'founders', 'owner', 'malik', 'banaya', 'director', 'ceo', 'aditya', 'pooja', 'who founded', 'who started')) {
-      return {
-        text: "Fuerte Developers ke founder aur director Aditya Prakash hain, aur co-founder Pooja Gangwani hain.",
-        voice: isHindi ? "Polly.Kajal-Neural" : "Polly.Ruth-Generative",
-        lang: isHindi ? "hi-IN" : "en-US"
-      };
+      return isHindi
+        ? { text: "Fuerte Developers के founder और director Aditya Prakash हैं, और co-founder Pooja Gangwani हैं।", ...VOICE_CONFIG.hi }
+        : { text: "Fuerte Developers was founded by Aditya Prakash, our Founder and Director, along with Co-Founder Pooja Gangwani.", ...VOICE_CONFIG.en };
     }
     if (has('office', 'address', 'kahan', 'location', 'head office', 'rajkot', 'gurugram', 'dubai', 'where is')) {
-      return {
-        text: "Fuerte Developers ka head office Rajkot, Gujarat mein hai. Iske alawa Gurugram aur Dubai mein bhi branches hain.",
-        voice: isHindi ? "Polly.Kajal-Neural" : "Polly.Ruth-Generative",
-        lang: isHindi ? "hi-IN" : "en-US"
-      };
+      return isHindi
+        ? { text: "Fuerte Developers का head office Rajkot, Gujarat में है, और हमारे offices Gurugram और Dubai में भी हैं।", ...VOICE_CONFIG.hi }
+        : { text: "Fuerte Developers is headquartered in Rajkot, Gujarat, with branch offices in Gurugram and Dubai.", ...VOICE_CONFIG.en };
     }
     if (has('product', 'products', 'software', 'billing sphere', 'crm', 'botlens', 'parking', 'care', 'saas')) {
-      return {
-        text: "Fuerte Developers ke SaaS products mein Billing Sphere, FD CRM, BOTLens, Aapka Parking aur Aapka Care shamil hain.",
-        voice: isHindi ? "Polly.Kajal-Neural" : "Polly.Ruth-Generative",
-        lang: isHindi ? "hi-IN" : "en-US"
-      };
+      return isHindi
+        ? { text: "Fuerte Developers के प्रमुख SaaS products में Billing Sphere, FD CRM, BOTLens, Aapka Parking और Aapka Care शामिल हैं।", ...VOICE_CONFIG.hi }
+        : { text: "Our proprietary SaaS products include Billing Sphere, FD CRM, BOTLens, Aapka Parking, and Aapka Care.", ...VOICE_CONFIG.en };
     }
     if (has('contact', 'number', 'phone', 'email', 'call', 'sampark', 'connect', 'reach')) {
-      return {
-        text: "Aap Fuerte Developers se 97240 00697 par call karke ya contact@fuertedevelopers.com par email bhejkar connect kar sakte hain.",
-        voice: isHindi ? "Polly.Kajal-Neural" : "Polly.Ruth-Generative",
-        lang: isHindi ? "hi-IN" : "en-US"
-      };
+      return isHindi
+        ? { text: "आप Fuerte Developers से 97240 00697 पर कॉल करके या contact@fuertedevelopers.com पर ईमेल करके जुड़ सकते हैं।", ...VOICE_CONFIG.hi }
+        : { text: "You can reach Fuerte Developers at +91 97240 00697 or email us at contact@fuertedevelopers.com.", ...VOICE_CONFIG.en };
     }
     if (has('service', 'services', 'kya karte', 'kya karti', 'offer', 'work', 'kaam', 'marketing', 'seo', 'web', 'app')) {
-      return {
-        text: "Fuerte Developers digital marketing, SEO, Google aur Meta ads, custom web development, mobile apps aur enterprise software provide karti hai.",
-        voice: isHindi ? "Polly.Kajal-Neural" : "Polly.Ruth-Generative",
-        lang: isHindi ? "hi-IN" : "en-US"
-      };
+      return isHindi
+        ? { text: "Fuerte Developers digital marketing, SEO, Google और Meta Ads, custom websites, mobile apps और enterprise software बनाती है।", ...VOICE_CONFIG.hi }
+        : { text: "Fuerte Developers specializes in digital marketing, SEO, Google and Meta Ads, custom websites, mobile apps, and enterprise software.", ...VOICE_CONFIG.en };
     }
-    return {
-      text: "Fuerte Developers India ki premier digital marketing, software development aur IT solutions company hai. Aap inki services ke baare mein pooch sakte hain.",
-      voice: isHindi ? "Polly.Kajal-Neural" : "Polly.Ruth-Generative",
-      lang: isHindi ? "hi-IN" : "en-US"
-    };
+    return isHindi
+      ? { text: "Fuerte Developers भारत की एक प्रमुख digital marketing और custom software development कंपनी है। बताइए मैं आपकी क्या मदद कर सकती हूँ?", ...VOICE_CONFIG.hi }
+      : { text: "Fuerte Developers is a leading digital marketing, custom software, and IT solutions company. How can I help your business today?", ...VOICE_CONFIG.en };
   }
 
   if (isHindi) {
@@ -662,7 +722,7 @@ function generateRiyaAnswer(query = '') {
     if (has('ecommerce', 'e commerce', 'commarce', 'clothes', 'clothing', 'cloth', 'kapde', 'kapda', 'fashion', 'apparel', 't-shirt', 'shirt', 'shoes', 'footwear', 'saree', 'kurti')) {
       return {
         text: "Bohot badhiya! Clothes aur e-commerce business ke liye hamari voice AI automated order confirmation, return aur exchange requests, aur live delivery tracking seedha phone par handle kar sakti hai. Kya aap COD confirmation ya customer support calls automate karna chahte hain?",
-        voice: "Polly.Kajal-Neural",
+        voice: "Google.hi-IN-Chirp3-HD-Aoede",
         lang: "hi-IN"
       };
     }
@@ -671,7 +731,7 @@ function generateRiyaAnswer(query = '') {
     if (has('cod', 'cash on delivery', 'rto', 'confirmation', 'order confirm')) {
       return {
         text: "Order aate hi Riya customer ko instant automated call karti hai, address verify karti hai aur order confirm karwati hai. Isse fake orders aur RTO 40 percent tak kam ho jate hain.",
-        voice: "Polly.Kajal-Neural",
+        voice: "Google.hi-IN-Chirp3-HD-Aoede",
         lang: "hi-IN"
       };
     }
@@ -680,7 +740,7 @@ function generateRiyaAnswer(query = '') {
     if (has('return', 'exchange', 'wapas', 'badalna', 'badli')) {
       return {
         text: "Customer phone par hi return ya exchange ka reason batakar pickup request book kar sakta hai, aur hamari AI turant aapke logistics partner se courier pickup schedule kar deti hai.",
-        voice: "Polly.Kajal-Neural",
+        voice: "Google.hi-IN-Chirp3-HD-Aoede",
         lang: "hi-IN"
       };
     }
@@ -689,7 +749,7 @@ function generateRiyaAnswer(query = '') {
     if (has('delivery', 'tracking', 'track', 'pahunch', 'kahan pahuncha', 'kab aayega', 'parcel')) {
       return {
         text: "Customer call par apna mobile number ya order ID batayega, aur hamari AI live courier tracking status aur expected delivery date instantly bolkar bata degi.",
-        voice: "Polly.Kajal-Neural",
+        voice: "Google.hi-IN-Chirp3-HD-Aoede",
         lang: "hi-IN"
       };
     }
@@ -698,7 +758,7 @@ function generateRiyaAnswer(query = '') {
     if (has('shopify', 'woocommerce', 'integration', 'integrate', 'website se')) {
       return {
         text: "Hum Shopify, WooCommerce, ya aapki custom website ke sath simple API aur webhooks ke zariye sirf ek se do din me complete integration deploy kar dete hain.",
-        voice: "Polly.Kajal-Neural",
+        voice: "Google.hi-IN-Chirp3-HD-Aoede",
         lang: "hi-IN"
       };
     }
@@ -707,7 +767,7 @@ function generateRiyaAnswer(query = '') {
     if (has('real estate', 'property', 'plot', 'plots', 'flat', 'flats', 'builder', 'broker', 'makaan', 'ghar')) {
       return {
         text: "Real estate me hamari voice AI prospective property buyers ko instantly qualify karti hai, project details share karti hai aur site visit schedule kar deti hai. Kya aap buyer leads qualify karna chahte hain?",
-        voice: "Polly.Kajal-Neural",
+        voice: "Google.hi-IN-Chirp3-HD-Aoede",
         lang: "hi-IN"
       };
     }
@@ -716,7 +776,7 @@ function generateRiyaAnswer(query = '') {
     if (has('hospital', 'clinic', 'doctor', 'doctori', 'healthcare', 'dental', 'patient', 'mariz', 'dawa')) {
       return {
         text: "Healthcare aur clinics ke liye Riya doctor appointment booking, patient reminder calls aur OPD timing queries seamlessly handle karti hai. Kya aap patient appointments automate karna chahte hain?",
-        voice: "Polly.Kajal-Neural",
+        voice: "Google.hi-IN-Chirp3-HD-Aoede",
         lang: "hi-IN"
       };
     }
@@ -725,7 +785,7 @@ function generateRiyaAnswer(query = '') {
     if (has('finance', 'loan', 'loans', 'insurance', 'emi', 'credit', 'banking', 'policy', 'bima')) {
       return {
         text: "Finance aur loans me hamari voice AI EMI reminders, loan eligibility check, aur insurance renewals handle karti hai. Aap kis tarah ki financial calling automate karna chahte hain?",
-        voice: "Polly.Kajal-Neural",
+        voice: "Google.hi-IN-Chirp3-HD-Aoede",
         lang: "hi-IN"
       };
     }
@@ -734,7 +794,7 @@ function generateRiyaAnswer(query = '') {
     if (has('coaching', 'school', 'college', 'institute', 'tuition', 'student', 'students', 'admission', 'course')) {
       return {
         text: "Coaching aur education institutes ke liye Riya student admission inquiries, course fees, aur parent counseling follow-ups autonomously handle karti hai. Kya aap admission counseling automate karna chahte hain?",
-        voice: "Polly.Kajal-Neural",
+        voice: "Google.hi-IN-Chirp3-HD-Aoede",
         lang: "hi-IN"
       };
     }
@@ -743,7 +803,7 @@ function generateRiyaAnswer(query = '') {
     if (has('hotel', 'restaurant', 'food', 'cafe', 'khana', 'swiggy', 'zomato', 'delivery', 'table')) {
       return {
         text: "Restaurants aur hotels ke liye Riya table reservations, food delivery status, aur room booking inquiries instantly handle karti hai. Kya aap reservations automate karna chahte hain?",
-        voice: "Polly.Kajal-Neural",
+        voice: "Google.hi-IN-Chirp3-HD-Aoede",
         lang: "hi-IN"
       };
     }
@@ -752,7 +812,7 @@ function generateRiyaAnswer(query = '') {
     if (has('logistics', 'courier', 'transport', 'parcel', 'shipment', 'tracking')) {
       return {
         text: "Logistics aur delivery ke liye hamari voice AI live parcel tracking, delivery address verification, aur reschedule requests call par handle karti hai. Kya aap delivery tracking automate karna chahte hain?",
-        voice: "Polly.Kajal-Neural",
+        voice: "Google.hi-IN-Chirp3-HD-Aoede",
         lang: "hi-IN"
       };
     }
@@ -761,7 +821,7 @@ function generateRiyaAnswer(query = '') {
     if (has('meri company', 'mera business', 'humari company', 'hamara business', 'hum bechte', 'i sell', 'mera kaam')) {
       return {
         text: "Yeh sunkar bohot accha laga! Aapke business ke hisaab se hum custom AI voice agent deploy kar sakte hain jo customer support aur sales calling 24/7 bina rukawat handle karegi. Aapke paas daily kis type ki calls zyada aati hain?",
-        voice: "Polly.Kajal-Neural",
+        voice: "Google.hi-IN-Chirp3-HD-Aoede",
         lang: "hi-IN"
       };
     }
@@ -770,7 +830,7 @@ function generateRiyaAnswer(query = '') {
     if (has('naam', 'kaun ho', 'kya naam', 'aap kaun', 'tum kaun')) {
       return {
         text: "Mera naam Riya hai! Main Nova.ai ki autonomous AI voice agent hu. Main real-time me bina kisi delay ke bilkul humans ki tarah baat kar sakti hu. Aap mere bare me ya hamare enterprise AI ke bare me kya janna chahte hain?",
-        voice: "Polly.Kajal-Neural",
+        voice: "Google.hi-IN-Chirp3-HD-Aoede",
         lang: "hi-IN"
       };
     }
@@ -779,7 +839,7 @@ function generateRiyaAnswer(query = '') {
     if (has('kaise ho', 'kaisi ho', 'kya haal', 'sab theek', 'kaisa chal raha')) {
       return {
         text: "Main bilkul badhiya hu, poochne ke liye bohot shukriya! Main live hu aur aapki madad karne ke liye taiyar hu. Aap batayiye, aapka din kaisa chal raha hai aur main aapki kya help kar sakti hu?",
-        voice: "Polly.Kajal-Neural",
+        voice: "Google.hi-IN-Chirp3-HD-Aoede",
         lang: "hi-IN"
       };
     }
@@ -788,7 +848,7 @@ function generateRiyaAnswer(query = '') {
     if (has('robot', 'insaan', 'human', 'ai ho', 'asli', 'nakli', 'machine')) {
       return {
         text: "Main ek AI voice agent hu jise Nova.ai ke engineers ne banaya hai! Lekin main real humans ki tarah natural tone aur sub-200 millisecond latency me baat karti hu. Meri voice sunkar aapko kaisa lag raha hai?",
-        voice: "Polly.Kajal-Neural",
+        voice: "Google.hi-IN-Chirp3-HD-Aoede",
         lang: "hi-IN"
       };
     }
@@ -797,7 +857,7 @@ function generateRiyaAnswer(query = '') {
     if (has('founder', 'snehil', 'kisne banaya', 'owner', 'ceo', 'team', 'maker')) {
       return {
         text: "Mujhe Nova.ai ki engineering team ne build kiya hai, jisme hamare founders aur Snehil sir lead karte hain. Hum high-performance autonomous voice systems banate hain. Kya aap hamari core team se connect karna chahte hain?",
-        voice: "Polly.Kajal-Neural",
+        voice: "Google.hi-IN-Chirp3-HD-Aoede",
         lang: "hi-IN"
       };
     }
@@ -806,7 +866,7 @@ function generateRiyaAnswer(query = '') {
     if (has('kahan', 'office', 'location', 'kahan se', 'rehte ho', 'city')) {
       return {
         text: "Nova.ai ek global enterprise AI company hai jiske engineering hubs India aur US me hain. Aur abhi aap hamare cloud voice network ke through direct phone par mujhse baat kar rahe hain!",
-        voice: "Polly.Kajal-Neural",
+        voice: "Google.hi-IN-Chirp3-HD-Aoede",
         lang: "hi-IN"
       };
     }
@@ -815,7 +875,7 @@ function generateRiyaAnswer(query = '') {
     if (has('hindi me', 'hindi bolo', 'hindi aati', 'hindi')) {
       return {
         text: "Haan bilkul! Main Hindi, English aur Hinglish teeno me fluently baat karti hu. Aap Hindi me koi bhi sawal poochiye, main poori tarah aapki madad karungi.",
-        voice: "Polly.Kajal-Neural",
+        voice: "Google.hi-IN-Chirp3-HD-Aoede",
         lang: "hi-IN"
       };
     }
@@ -824,7 +884,7 @@ function generateRiyaAnswer(query = '') {
     if (has('aapki company', 'tumhari company', 'nova kya hai', 'nova kya karti', 'about nova', 'nova company')) {
       return {
         text: "Nova.ai ek enterprise AI deployment aur engineering company hai. Hum enterprises ke liye sub-200 millisecond voice agents aur autonomous workflows deploy karte hain. Kya aap hamare voice agents ke bare me janna chahte hain?",
-        voice: "Polly.Kajal-Neural",
+        voice: "Google.hi-IN-Chirp3-HD-Aoede",
         lang: "hi-IN"
       };
     }
@@ -833,7 +893,7 @@ function generateRiyaAnswer(query = '') {
     if (has('service', 'product', 'kaam', 'feature', 'features', 'solutions', 'karti ho', 'kya karte ho')) {
       return {
         text: "Hum teen core areas me solutions dete hain: pehla, Speech-to-Speech Voice Intelligence jaise main hu; dusra, Multimodal Enterprise Vision systems; aur teesra, Autonomous AI Workforce jo aapke CRM aur workflows ko handle karta hai. Inme se aapke business ke liye kya best rahega?",
-        voice: "Polly.Kajal-Neural",
+        voice: "Google.hi-IN-Chirp3-HD-Aoede",
         lang: "hi-IN"
       };
     }
@@ -842,7 +902,7 @@ function generateRiyaAnswer(query = '') {
     if (has('price', 'pricing', 'cost', 'paisa', 'kharcha', 'kitna lagega', 'rate')) {
       return {
         text: "Hamara pricing aapke call volume aur workflow complexity par depend karta hai. Most enterprises ko 90 din ke andar positive return on investment mil jata hai. Aap hamari website nova-ai-thlt.onrender.com par ROI calculator bhi dekh sakte hain.",
-        voice: "Polly.Kajal-Neural",
+        voice: "Google.hi-IN-Chirp3-HD-Aoede",
         lang: "hi-IN"
       };
     }
@@ -851,7 +911,7 @@ function generateRiyaAnswer(query = '') {
     if (has('technology', 'tech', 'speed', 'latency', 'kaise kaam', 'engine', 'model')) {
       return {
         text: "Hum sub-200 millisecond ultra-low latency par operate karte hain. Iska matlab hai ki hum real human conversation ki speed par bina kisi pause ke respond kar sakte hain. Yeh enterprise customer support aur sales ke liye game changer hai.",
-        voice: "Polly.Kajal-Neural",
+        voice: "Google.hi-IN-Chirp3-HD-Aoede",
         lang: "hi-IN"
       };
     }
@@ -860,7 +920,7 @@ function generateRiyaAnswer(query = '') {
     if (has('demo', 'baat karni', 'meeting', 'contact', 'call karna', 'connect')) {
       return {
         text: "Aap hamari website nova-ai-thlt.onrender.com par jakar direct 'Let's talk' par click karke hamare founding engineers ke sath ek live demo schedule kar sakte hain. Kya aap chahte hain ki hamari team aapse contact kare?",
-        voice: "Polly.Kajal-Neural",
+        voice: "Google.hi-IN-Chirp3-HD-Aoede",
         lang: "hi-IN"
       };
     }
@@ -869,7 +929,7 @@ function generateRiyaAnswer(query = '') {
     if (has('haan', 'theek', 'achha', 'bilkul', 'sahi', 'zaroor')) {
       return {
         text: "Bohot badhiya! Aap batayein ki aapke business me sabse zyada calls kis cheez ki aati hain—customer support ya outbound sales? Hum uske hisab se solution customize kar sakte hain.",
-        voice: "Polly.Kajal-Neural",
+        voice: "Google.hi-IN-Chirp3-HD-Aoede",
         lang: "hi-IN"
       };
     }
@@ -878,7 +938,7 @@ function generateRiyaAnswer(query = '') {
     if (has('nahi', 'kuch nahi', 'rehne do', 'mat karo')) {
       return {
         text: "Koi baat nahi! Agar aage chalkar aapko AI voice calling ya automation ki zaroorat ho, toh aap kabhi bhi nova-ai-thlt.onrender.com par humse jud sakte hain. Aapka din shubh ho!",
-        voice: "Polly.Kajal-Neural",
+        voice: "Google.hi-IN-Chirp3-HD-Aoede",
         lang: "hi-IN"
       };
     }
@@ -887,7 +947,7 @@ function generateRiyaAnswer(query = '') {
     if (has('shukriya', 'dhanyawad', 'thanks')) {
       return {
         text: "Aapka bohot bohot shukriya! Aapse baat karke bohot accha laga. Nova.ai par aane ke liye dhanyawad, take care!",
-        voice: "Polly.Kajal-Neural",
+        voice: "Google.hi-IN-Chirp3-HD-Aoede",
         lang: "hi-IN"
       };
     }
@@ -896,7 +956,7 @@ function generateRiyaAnswer(query = '') {
     if (has('bye', 'alvida', 'tata')) {
       return {
         text: "Alvida! Nova.ai se connect karne ke liye bohot shukriya. Have a great day!",
-        voice: "Polly.Kajal-Neural",
+        voice: "Google.hi-IN-Chirp3-HD-Aoede",
         lang: "hi-IN"
       };
     }
@@ -911,7 +971,7 @@ function generateRiyaAnswer(query = '') {
 
     return {
       text: hindiFallbacks[riyaFallbackCounter % hindiFallbacks.length],
-      voice: "Polly.Kajal-Neural",
+      voice: "Google.hi-IN-Chirp3-HD-Aoede",
       lang: "hi-IN"
     };
   }
@@ -924,8 +984,8 @@ function generateRiyaAnswer(query = '') {
   if (has('ecommerce', 'e commerce', 'clothes', 'clothing', 'cloth', 'apparel', 'fashion', 't-shirt', 'shirts', 'shoes', 'footwear', 'garments', 'online store', 'shopping site')) {
     return {
       text: "That's fantastic! For a clothing and fashion e-commerce brand, our voice AI can autonomously handle order status calls, return and exchange requests, and COD verification 24/7. Would you like to automate order tracking or customer support calls?",
-      voice: "Polly.Ruth-Generative",
-      lang: "en-US"
+      voice: "Google.en-IN-Chirp3-HD-Aoede",
+      lang: "en-IN"
     };
   }
 
@@ -933,8 +993,8 @@ function generateRiyaAnswer(query = '') {
   if (has('real estate', 'property', 'properties', 'plots', 'apartments', 'homes', 'builder', 'broker', 'construction', 'realtor')) {
     return {
       text: "In real estate, our voice AI automatically qualifies prospective buyers, answers project details, and books on-site visits with zero delay. Would you like to automate buyer inquiries?",
-      voice: "Polly.Ruth-Generative",
-      lang: "en-US"
+      voice: "Google.en-IN-Chirp3-HD-Aoede",
+      lang: "en-IN"
     };
   }
 
@@ -942,8 +1002,8 @@ function generateRiyaAnswer(query = '') {
   if (has('hospital', 'clinic', 'healthcare', 'doctor', 'patient', 'patients', 'medical', 'dental', 'appointment')) {
     return {
       text: "For clinics and healthcare providers, our voice AI automates patient appointment scheduling, reminder calls, and clinic inquiries 24/7. Would you like to automate patient appointments?",
-      voice: "Polly.Ruth-Generative",
-      lang: "en-US"
+      voice: "Google.en-IN-Chirp3-HD-Aoede",
+      lang: "en-IN"
     };
   }
 
@@ -951,8 +1011,8 @@ function generateRiyaAnswer(query = '') {
   if (has('finance', 'financial', 'loan', 'loans', 'insurance', 'banking', 'emi', 'credit', 'policy')) {
     return {
       text: "In financial services, our voice AI automates loan pre-qualification, EMI reminder calls, and insurance renewals securely. What type of financial calling are you looking to automate?",
-      voice: "Polly.Ruth-Generative",
-      lang: "en-US"
+      voice: "Google.en-IN-Chirp3-HD-Aoede",
+      lang: "en-IN"
     };
   }
 
@@ -960,8 +1020,8 @@ function generateRiyaAnswer(query = '') {
   if (has('school', 'college', 'university', 'coaching', 'institute', 'education', 'edtech', 'students', 'admission', 'courses')) {
     return {
       text: "For education and coaching institutes, our voice AI handles course inquiries, admission counseling, and student follow-up calls autonomously. Would you like to automate student enrollment inquiries?",
-      voice: "Polly.Ruth-Generative",
-      lang: "en-US"
+      voice: "Google.en-IN-Chirp3-HD-Aoede",
+      lang: "en-IN"
     };
   }
 
@@ -969,8 +1029,8 @@ function generateRiyaAnswer(query = '') {
   if (has('hotel', 'restaurant', 'food', 'cafe', 'hospitality', 'resort', 'dining', 'table reservation')) {
     return {
       text: "For restaurants and hotels, our voice AI manages table reservations, order status, and guest bookings instantly. Would you like to automate guest reservations?",
-      voice: "Polly.Ruth-Generative",
-      lang: "en-US"
+      voice: "Google.en-IN-Chirp3-HD-Aoede",
+      lang: "en-IN"
     };
   }
 
@@ -978,8 +1038,8 @@ function generateRiyaAnswer(query = '') {
   if (has('logistics', 'courier', 'transport', 'shipping', 'delivery', 'parcels', 'freight')) {
     return {
       text: "For logistics and courier businesses, our voice AI handles shipment tracking, address verification, and delivery rescheduling directly over the phone. Would you like to automate delivery tracking?",
-      voice: "Polly.Ruth-Generative",
-      lang: "en-US"
+      voice: "Google.en-IN-Chirp3-HD-Aoede",
+      lang: "en-IN"
     };
   }
 
@@ -987,8 +1047,8 @@ function generateRiyaAnswer(query = '') {
   if (has('my company', 'our company', 'my business', 'our business', 'i run a', 'we run a', 'we sell', 'i sell', 'our brand', 'my brand')) {
     return {
       text: "That's wonderful to hear! We can deploy a custom voice AI agent tailored specifically to your business to handle customer calls 24/7. What is the most common reason customers call your business today?",
-      voice: "Polly.Ruth-Generative",
-      lang: "en-US"
+      voice: "Google.en-IN-Chirp3-HD-Aoede",
+      lang: "en-IN"
     };
   }
 
@@ -996,8 +1056,8 @@ function generateRiyaAnswer(query = '') {
   if (has('your name', 'what is your name', 'who are you', 'what are you', 'tell me who you are')) {
     return {
       text: "My name is Riya! I am Nova.ai's autonomous voice agent. I can listen, understand, and speak naturally in real-time with sub-200 millisecond latency. Would you like to know how our voice technology works?",
-      voice: "Polly.Ruth-Generative",
-      lang: "en-US"
+      voice: "Google.en-IN-Chirp3-HD-Aoede",
+      lang: "en-IN"
     };
   }
 
@@ -1005,8 +1065,8 @@ function generateRiyaAnswer(query = '') {
   if (has('how are you', 'how r u', 'how is it going', "how's it going", 'how do you do')) {
     return {
       text: "I am doing wonderfully, thank you for asking! I'm live on the phone line and ready to help. How are you doing today, and what can I assist you with?",
-      voice: "Polly.Ruth-Generative",
-      lang: "en-US"
+      voice: "Google.en-IN-Chirp3-HD-Aoede",
+      lang: "en-IN"
     };
   }
 
@@ -1014,8 +1074,8 @@ function generateRiyaAnswer(query = '') {
   if (has('are you real', 'are you human', 'are you a robot', 'are you ai', 'are you an ai', 'are you a bot', 'robot')) {
     return {
       text: "I am an artificial intelligence voice agent developed by Nova.ai, but I'm engineered to understand and speak just as naturally as a human. What do you think of my voice quality so far?",
-      voice: "Polly.Ruth-Generative",
-      lang: "en-US"
+      voice: "Google.en-IN-Chirp3-HD-Aoede",
+      lang: "en-IN"
     };
   }
 
@@ -1023,8 +1083,8 @@ function generateRiyaAnswer(query = '') {
   if (has('founder', 'who founded', 'ceo', 'who made you', 'who created you', 'snehil', 'team', 'creator')) {
     return {
       text: "I was created by the engineering team at Nova.ai, led by our founders including Snehil. We design enterprise voice architectures built for mission-critical operations. Would you like to connect with our founding team?",
-      voice: "Polly.Ruth-Generative",
-      lang: "en-US"
+      voice: "Google.en-IN-Chirp3-HD-Aoede",
+      lang: "en-IN"
     };
   }
 
@@ -1032,16 +1092,16 @@ function generateRiyaAnswer(query = '') {
   if (has('location', 'office', 'where are you', 'where are you from', 'headquarters', 'where do you live', 'where is nova')) {
     return {
       text: "Nova.ai operates globally with engineering hubs in India and the United States, providing enterprise voice infrastructure to companies worldwide. You are speaking with me live over our cellular telephony gateway right now!",
-      voice: "Polly.Ruth-Generative",
-      lang: "en-US"
+      voice: "Google.en-IN-Chirp3-HD-Aoede",
+      lang: "en-IN"
     };
   }
 
   // 6. Language preference
   if (has('speak hindi', 'can you speak hindi', 'do you know hindi')) {
     return {
-      text: "Haan bilkul! Main Hindi aur English dono bhashao me fluently baat kar sakti hu. Aap Hindi me koi bhi sawal poochiye!",
-      voice: "Polly.Kajal-Neural",
+      text: "हाँ बिल्कुल! मैं हिंदी और इंग्लिश दोनों भाषाओं में बात कर सकती हूँ। आप हिंदी में कोई भी सवाल पूछ सकते हैं!",
+      voice: "Google.hi-IN-Chirp3-HD-Aoede",
       lang: "hi-IN"
     };
   }
@@ -1050,8 +1110,8 @@ function generateRiyaAnswer(query = '') {
   if (has('your company', 'tell me about your company', 'what is nova', 'about nova', 'what does nova do', 'tell me about nova', 'nova company')) {
     return {
       text: "Nova.ai is an enterprise AI deployment and engineering company. We architect and deploy sub-200 millisecond conversational voice agents and autonomous workflows that integrate directly into your software stack. Would you like to know more about our voice agents or our enterprise workflow automation?",
-      voice: "Polly.Ruth-Generative",
-      lang: "en-US"
+      voice: "Google.en-IN-Chirp3-HD-Aoede",
+      lang: "en-IN"
     };
   }
 
@@ -1059,8 +1119,8 @@ function generateRiyaAnswer(query = '') {
   if (has('service', 'services', 'product', 'products', 'feature', 'features', 'what do you do', 'offer', 'offerings', 'solutions')) {
     return {
       text: "We specialize in three core areas: first, sub-200 millisecond Speech-to-Speech Voice Intelligence for customer support and sales; second, Multimodal Enterprise Vision systems; and third, Autonomous AI Workforce for end-to-end task automation. Which of these areas are you most interested in?",
-      voice: "Polly.Ruth-Generative",
-      lang: "en-US"
+      voice: "Google.en-IN-Chirp3-HD-Aoede",
+      lang: "en-IN"
     };
   }
 
@@ -1068,8 +1128,8 @@ function generateRiyaAnswer(query = '') {
   if (has('price', 'pricing', 'cost', 'charge', 'rate', 'how much', 'fee', 'roi')) {
     return {
       text: "Our enterprise solutions are tailored to your call volume and workflow complexity. Most of our enterprise clients see a positive return on investment within 90 days. You can explore our interactive ROI calculator on our website, or schedule a strategy consultation with our engineers.",
-      voice: "Polly.Ruth-Generative",
-      lang: "en-US"
+      voice: "Google.en-IN-Chirp3-HD-Aoede",
+      lang: "en-IN"
     };
   }
 
@@ -1077,8 +1137,8 @@ function generateRiyaAnswer(query = '') {
   if (has('voice', 'latency', 'speed', 'speech', 'telephony', 'webrtc', 'technology', 'engine', 'model', 'models')) {
     return {
       text: "Our speech-to-speech engine delivers ultra-low sub-200 millisecond latency, speaks over 100 languages with native fluency, and integrates seamlessly into CRM and telephony systems like Twilio and LiveKit. Would you like to discuss a custom voice deployment for your company?",
-      voice: "Polly.Ruth-Generative",
-      lang: "en-US"
+      voice: "Google.en-IN-Chirp3-HD-Aoede",
+      lang: "en-IN"
     };
   }
 
@@ -1086,8 +1146,8 @@ function generateRiyaAnswer(query = '') {
   if (has('contact', 'meet', 'demo', 'hire', 'email', 'schedule', 'book', 'talk to human', 'consultation')) {
     return {
       text: "You can schedule an engineering deep dive with our founding team directly on our website at nova-ai-thlt.onrender.com by clicking 'Let's talk'. We can build a custom proof of concept for your business in days.",
-      voice: "Polly.Ruth-Generative",
-      lang: "en-US"
+      voice: "Google.en-IN-Chirp3-HD-Aoede",
+      lang: "en-IN"
     };
   }
 
@@ -1095,8 +1155,8 @@ function generateRiyaAnswer(query = '') {
   if (has('hello', 'hi', 'hey', 'good morning', 'good afternoon', 'good evening', 'greetings')) {
     return {
       text: "Hello there! It is great to hear from you. I'm Riya from Nova.ai. How can I help your business or answer your questions today?",
-      voice: "Polly.Ruth-Generative",
-      lang: "en-US"
+      voice: "Google.en-IN-Chirp3-HD-Aoede",
+      lang: "en-IN"
     };
   }
 
@@ -1104,8 +1164,8 @@ function generateRiyaAnswer(query = '') {
   if (has('yes', 'yeah', 'sure', 'definitely', 'interested', 'awesome', 'sounds good')) {
     return {
       text: "Wonderful! To help point you in the right direction, could you tell me a little about your business or what department—like customer support or outbound sales—you'd like to automate first?",
-      voice: "Polly.Ruth-Generative",
-      lang: "en-US"
+      voice: "Google.en-IN-Chirp3-HD-Aoede",
+      lang: "en-IN"
     };
   }
 
@@ -1113,8 +1173,8 @@ function generateRiyaAnswer(query = '') {
   if (has('no', 'nope', 'not really', 'not interested', 'nothing')) {
     return {
       text: "No problem at all! If your company ever needs scalable voice intelligence in the future, feel free to visit us at nova-ai-thlt.onrender.com. Thank you for your time, and have a great day!",
-      voice: "Polly.Ruth-Generative",
-      lang: "en-US"
+      voice: "Google.en-IN-Chirp3-HD-Aoede",
+      lang: "en-IN"
     };
   }
 
@@ -1122,8 +1182,8 @@ function generateRiyaAnswer(query = '') {
   if (has('thank', 'thanks', 'thank you', 'appreciate')) {
     return {
       text: "You are very welcome! It was a pleasure speaking with you. Whenever you are ready to deploy autonomous voice AI for your enterprise, visit us at nova-ai-thlt.onrender.com. Have a fantastic day ahead!",
-      voice: "Polly.Ruth-Generative",
-      lang: "en-US"
+      voice: "Google.en-IN-Chirp3-HD-Aoede",
+      lang: "en-IN"
     };
   }
 
@@ -1131,8 +1191,8 @@ function generateRiyaAnswer(query = '') {
   if (has('bye', 'goodbye', 'see you', 'take care')) {
     return {
       text: "Goodbye! Thank you for speaking with Nova.ai voice intelligence. Take care and have a wonderful day!",
-      voice: "Polly.Ruth-Generative",
-      lang: "en-US"
+      voice: "Google.en-IN-Chirp3-HD-Aoede",
+      lang: "en-IN"
     };
   }
 
@@ -1146,39 +1206,85 @@ function generateRiyaAnswer(query = '') {
 
   return {
     text: englishFallbacks[riyaFallbackCounter % englishFallbacks.length],
-    voice: "Polly.Ruth-Generative",
-    lang: "en-US"
+    voice: "Google.en-IN-Chirp3-HD-Aoede",
+    lang: "en-IN"
   };
 }
 
 const RIYA_ACTION_URL = 'https://nova-ai-thlt.onrender.com/api/twiml/riya/respond';
 
+function escapeXml(str) {
+  return String(str || '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+}
+
+function buildGatherTwiml({ sayText, voice, sayLang, gatherLang, nextSilence }) {
+  const sayBlock = sayText
+    ? `\n    <Say voice="${voice}" language="${sayLang}">${escapeXml(sayText)}</Say>`
+    : '';
+  return `<?xml version="1.0" encoding="UTF-8"?>
+<Response>
+  <Gather input="speech" timeout="8" speechTimeout="2" speechModel="experimental_conversations" language="${gatherLang}" hints="${escapeXml(TWILIO_SPEECH_HINTS)}" action="${RIYA_ACTION_URL}" method="POST">${sayBlock}
+  </Gather>
+  <Redirect method="POST">${RIYA_ACTION_URL}?silence=${nextSilence}</Redirect>
+</Response>`;
+}
+
 /**
  * TwiML Webhook for Twilio Voice Outbound Calls (Riya Generative Voice Response)
  */
 const handleTwimlRiya = (req, res) => {
+  const callSid = (req.body && req.body.CallSid) || req.query.CallSid || '';
+  if (callSid) {
+    callSessions.delete(callSid);
+  }
+  const session = getCallSession(callSid);
+  session.preferredLang = 'en';
+  session.lastAssistantText = INITIAL_GREETING;
+
   res.type('text/xml');
-  res.send(`<?xml version="1.0" encoding="UTF-8"?>
-<Response>
-  <Say voice="Polly.Ruth-Generative" language="en-US">Hello! I'm Riya from Fuerte Developers. How can I assist your business today?</Say>
-  <Gather input="speech" timeout="7" speechTimeout="auto" language="en-IN" action="${RIYA_ACTION_URL}" method="POST"/>
-  <Redirect method="POST">${RIYA_ACTION_URL}?silence=1</Redirect>
-</Response>`);
+  res.send(buildGatherTwiml({
+    sayText: INITIAL_GREETING,
+    voice: VOICE_CONFIG.en.voice,
+    sayLang: VOICE_CONFIG.en.lang,
+    gatherLang: VOICE_CONFIG.en.gatherLang,
+    nextSilence: 1
+  }));
 };
 
 const handleTwimlRiyaRespond = async (req, res) => {
+  const callSid = (req.body && req.body.CallSid) || req.query.CallSid || '';
   const speech = (req.body && (req.body.SpeechResult || req.body.speech)) || req.query.SpeechResult || '';
   const silenceCount = parseInt(req.query.silence || (req.body && req.body.silence) || '0', 10);
-  console.log(`🎙️ [Twilio Speech Received] User said: "${speech}" | Silence: ${silenceCount} | Confidence: ${req.body && req.body.Confidence}`);
+  const session = getCallSession(callSid);
+
+  console.log(`🎙️ [Twilio Speech Received] CallSid=${callSid || 'none'} | Lang=${session.preferredLang} | User="${speech}" | Silence=${silenceCount}`);
+
+  // Ignore accidental speakerphone echo of Riya's own voice while <Say> is inside <Gather>
+  if (speech && isEchoOfAssistant(speech, session.lastAssistantText)) {
+    console.log(`🔇 [Echo Ignored] Filtered assistant echo: "${speech}"`);
+    res.type('text/xml');
+    return res.send(buildGatherTwiml({
+      sayText: null,
+      voice: VOICE_CONFIG[session.preferredLang].voice,
+      sayLang: VOICE_CONFIG[session.preferredLang].lang,
+      gatherLang: VOICE_CONFIG[session.preferredLang].gatherLang,
+      nextSilence: silenceCount
+    }));
+  }
 
   // Check if caller wants to end the call explicitly
   const isEndCall = speech && /^(bye|alvida|tata|cut the call|call cut karo|phone rakho|disconnect|goodbye|hang up)\b/i.test(speech.trim());
   if (isEndCall) {
-    const isHindiEnd = /alvida|tata|call cut karo|phone rakho/.test(speech.toLowerCase());
+    const isHindiEnd = session.preferredLang === 'hi' || /alvida|tata|call cut karo|phone rakho/i.test(speech);
+    const endCfg = isHindiEnd ? VOICE_CONFIG.hi : VOICE_CONFIG.en;
+    const endText = isHindiEnd
+      ? 'Fuerte Developers से बात करने के लिए धन्यवाद। आपका दिन शुभ हो!'
+      : 'Thank you for speaking with Fuerte Developers. Have a wonderful day ahead!';
+    if (callSid) callSessions.delete(callSid);
     res.type('text/xml');
     return res.send(`<?xml version="1.0" encoding="UTF-8"?>
 <Response>
-  <Say voice="${isHindiEnd ? 'Polly.Kajal-Neural' : 'Polly.Ruth-Generative'}" language="${isHindiEnd ? 'hi-IN' : 'en-US'}">${isHindiEnd ? 'Fuerte Developers se baat karne ke liye dhanyawad. Aapka din shubh ho!' : 'Thank you for speaking with Fuerte Developers. Have a wonderful day ahead!'}</Say>
+  <Say voice="${endCfg.voice}" language="${endCfg.lang}">${escapeXml(endText)}</Say>
   <Hangup/>
 </Response>`);
   }
@@ -1186,49 +1292,74 @@ const handleTwimlRiyaRespond = async (req, res) => {
   let resObj = null;
 
   if (speech && speech.trim()) {
-    // 1. Try real LLM (Groq) with rich Fuerte knowledge
-    resObj = await queryLLM(speech.trim());
+    const cleanSpeech = speech.trim();
+    updateLanguagePreference(session, cleanSpeech);
 
-    // 2. Fall back to smart domain intelligence engine
+    // 1. Try real LLM (Groq) with full conversation memory & Fuerte knowledge
+    resObj = await queryLLM(cleanSpeech, session);
+
+    // 2. Fall back to domain intelligence engine respecting preferredLang
     if (!resObj) {
-      resObj = generateRiyaAnswer(speech.trim());
+      resObj = generateRiyaAnswer(cleanSpeech, session.preferredLang);
     }
+
+    // Store conversation turn for natural follow-up context
+    session.history.push({ role: 'user', content: cleanSpeech });
+    session.history.push({ role: 'assistant', content: resObj.text });
+    if (session.history.length > 16) {
+      session.history = session.history.slice(-16);
+    }
+    session.lastAssistantText = resObj.text;
   } else {
     // Silence detected (user didn't say anything or paused)
     if (silenceCount >= 3) {
-      // 3 consecutive silence timeouts (~25-30 seconds of total silence without caller speaking)
+      const endCfg = session.preferredLang === 'hi' ? VOICE_CONFIG.hi : VOICE_CONFIG.en;
+      const timeoutText = session.preferredLang === 'hi'
+        ? 'लगता है आप अभी व्यस्त हैं। कृपया जब चाहें दोबारा कॉल करें। धन्यवाद!'
+        : 'It seems you might be busy right now. Please feel free to call us back anytime. Thank you and have a great day!';
+      if (callSid) callSessions.delete(callSid);
       res.type('text/xml');
       return res.send(`<?xml version="1.0" encoding="UTF-8"?>
 <Response>
-  <Say voice="Polly.Ruth-Generative" language="en-US">It seems you might be busy right now. Please feel free to call us back anytime. Thank you and have a great day!</Say>
+  <Say voice="${endCfg.voice}" language="${endCfg.lang}">${escapeXml(timeoutText)}</Say>
   <Hangup/>
 </Response>`);
     }
 
-    // Gentle re-prompt inside Gather so if user interrupts or starts speaking, Twilio catches it immediately!
-    const silencePrompts = [
+    const silencePromptsEn = [
       "Are you still on the line? I'm listening, please feel free to tell me how I can help.",
       "I'm here to assist you! Feel free to ask anything about Fuerte Developers or our services.",
       "Hello? Is there anything you'd like to ask? I'm right here."
     ];
+    const silencePromptsHi = [
+      "क्या आप लाइन पर हैं? मैं सुन रही हूँ, बताइए मैं आपकी क्या मदद कर सकती हूँ?",
+      "मैं आपकी मदद के लिए यहीं हूँ, आप Fuerte Developers या किसी भी सवाल के बारे में पूछ सकते हैं।",
+      "हेलो? क्या आप कुछ पूछना चाहते हैं? मैं सुन रही हूँ।"
+    ];
+    const isHi = session.preferredLang === 'hi';
+    const prompts = isHi ? silencePromptsHi : silencePromptsEn;
+    const promptText = prompts[Math.min(silenceCount, prompts.length - 1)];
+    session.lastAssistantText = promptText;
+    const cfg = isHi ? VOICE_CONFIG.hi : VOICE_CONFIG.en;
     resObj = {
-      text: silencePrompts[Math.min(silenceCount, silencePrompts.length - 1)],
-      voice: "Polly.Ruth-Generative",
-      lang: "en-US"
+      text: promptText,
+      voice: cfg.voice,
+      lang: cfg.lang,
+      gatherLang: cfg.gatherLang
     };
   }
 
-  const cleanAnswer = resObj.text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
-  const nextSilence = speech && speech.trim() ? 1 : silenceCount + 1;
-  const gatherLang = (resObj && resObj.lang === 'en-US') ? 'en-IN' : 'hi-IN';
+  const nextSilence = speech && speech.trim() ? 0 : silenceCount + 1;
+  const gatherLang = resObj.gatherLang || (session.preferredLang === 'hi' ? 'hi-IN' : 'en-IN');
 
   res.type('text/xml');
-  res.send(`<?xml version="1.0" encoding="UTF-8"?>
-<Response>
-  <Say voice="${resObj.voice}" language="${resObj.lang}">${cleanAnswer}</Say>
-  <Gather input="speech" timeout="7" speechTimeout="auto" language="${gatherLang}" action="${RIYA_ACTION_URL}" method="POST"/>
-  <Redirect method="POST">${RIYA_ACTION_URL}?silence=${nextSilence}</Redirect>
-</Response>`);
+  res.send(buildGatherTwiml({
+    sayText: resObj.text,
+    voice: resObj.voice,
+    sayLang: resObj.lang,
+    gatherLang,
+    nextSilence
+  }));
 };
 
 app.get(['/api/twiml/riya', '/twiml', '/api/twiml'], handleTwimlRiya);
