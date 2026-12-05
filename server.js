@@ -1338,16 +1338,13 @@ function buildSayAttrs(voice, lang) {
   return voice ? `voice="${voice}" language="${lang}"` : `language="${lang}"`;
 }
 
-function buildGatherTwiml({ sayText, voice, sayLang, gatherLang, nextSilence, experimental = true }) {
+function buildGatherTwiml({ sayText, voice, sayLang, gatherLang, nextSilence }) {
   const sayBlock = sayText
     ? `  <Say ${buildSayAttrs(voice, sayLang)}>${escapeXml(sayText)}</Say>\n`
     : '';
-  const modelAttrs = experimental
-    ? `speechTimeout="3" speechModel="googlev2_telephony" `
-    : `speechTimeout="auto" `;
   return `<?xml version="1.0" encoding="UTF-8"?>
 <Response>
-${sayBlock}  <Gather input="speech" timeout="10" profanityFilter="false" ${modelAttrs}language="${gatherLang}" hints="${escapeXml(TWILIO_SPEECH_HINTS)}" action="${RIYA_ACTION_URL}" method="POST"/>
+${sayBlock}  <Gather input="speech" timeout="10" speechTimeout="auto" profanityFilter="false" language="${gatherLang}" hints="${escapeXml(TWILIO_SPEECH_HINTS)}" action="${RIYA_ACTION_URL}" method="POST"/>
   <Redirect method="POST">${RIYA_ACTION_URL}?silence=${nextSilence}</Redirect>
 </Response>`;
 }
