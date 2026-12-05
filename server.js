@@ -482,6 +482,7 @@ const LANGUAGE_NAME_TO_CODE = {
 };
 
 const HINDI_TEXT_REGEX = /[\u0900-\u097F]|\b(kya|hai|hain|haan|kaise|kaisi|batao|bataiye|bataye|karta|karte|karti|karna|chahiye|madad|shukriya|dhanyawad|namaste|naam|kuch|kaun|puchna|bhai|bolo|boliye|kahan|theek|achha|nahi|kitna|kitne|paisa|kharcha|meri|mera|humara|hamari|aapka|aapki|dukan|kapde|kapda|bechte|baat|samjhao|sakti|hoon|hun|raha|rahi|sakte|kripya)\b/i;
+const stripBrandPhrases = s => (s || '').replace(/\baapka\s+(care|parking)\b/gi, '');
 const MARATHI_SCRIPT_REGEX = /(आहे|नाही|तुम्ही|काय|मला|माझं|सांगा|करा|आपलं|नमस्कार)/;
 
 function detectScriptLang(text) {
@@ -537,7 +538,7 @@ function updateLanguagePreference(session, userSpeech) {
   }
 
   // 3. Check common Romanized Hindi / European greetings
-  if (HINDI_TEXT_REGEX.test(text)) {
+  if (HINDI_TEXT_REGEX.test(stripBrandPhrases(text))) {
     session.preferredLang = 'hi';
   } else if (/\b(kem cho|majama|tame|tamne|shun chhe|shu chhe)\b/i.test(text)) {
     session.preferredLang = 'gu';
@@ -585,7 +586,7 @@ function buildVoiceResponseObj(rawText, preferredLang = 'en') {
   const scriptCode = detectScriptLang(text);
   const finalCode = detectedCode
     || scriptCode
-    || (HINDI_TEXT_REGEX.test(text) ? 'hi' : (VOICE_CONFIG[preferredLang] ? preferredLang : 'en'));
+    || (HINDI_TEXT_REGEX.test(stripBrandPhrases(text)) ? 'hi' : (VOICE_CONFIG[preferredLang] ? preferredLang : 'en'));
   const cfg = VOICE_CONFIG[finalCode] || VOICE_CONFIG.en;
 
   return {
@@ -785,7 +786,7 @@ function generateRiyaAnswer(query = '', preferredLang = 'en') {
   }
 
   // Detect Hindi / Hinglish keywords or active Hindi session
-  const isHindi = preferredLang === 'hi' || HINDI_TEXT_REGEX.test(rawQ);
+  const isHindi = preferredLang === 'hi' || HINDI_TEXT_REGEX.test(stripBrandPhrases(rawQ));
 
   // 0. Fuerte Developers Knowledge Base (Founders, Services, Office, Products, Contact)
   if (has('fuerte', 'fuerte developers', 'fuertedevelopers', 'fuerte developer')) {
