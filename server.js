@@ -466,12 +466,12 @@ const VOICE_CONFIG = {
 };
 
 const TWILIO_SPEECH_HINTS = [
-  'Fuerte Developers', 'Fuerte', 'Aditya Prakash', 'Pooja Gangwani',
-  'Billing Sphere', 'FD CRM', 'BOTLens', 'Be On Time', 'Aapka Parking', 'Aapka Care',
-  'Rajkot', 'Gurugram', 'Dubai', 'digital marketing', 'SEO', 'Google Ads', 'Meta Ads',
-  'Shopify', 'WooCommerce', 'Flutter', 'React Native', 'website', 'mobile app',
+  'Fuerte Developers', 'Fuerte', 'Aditya Prakash', 'Pooja Gangwani', 'Radhika Dasani',
+  'Billing Sphere', 'Billing Sphere POS', 'FD CRM', 'BOTLens', 'Be On Time', 'Aapka Parking', 'Aapka Care',
+  'Rajkot', 'Gurugram', 'Dubai', 'Canada', 'digital marketing', 'SEO', 'Google Ads', 'Meta Ads',
+  'Shopify', 'WooCommerce', 'Flutter', 'React Native', 'website', 'mobile app', 'internship', 'careers',
   'Hindi', 'English', 'Gujarati', 'Marathi', 'Tamil', 'Telugu', 'Bengali', 'Punjabi', 'Spanish', 'French',
-  'Hindi me baat karo', 'speak in Hindi', 'Riya', 'founder', 'services'
+  'Hindi me baat karo', 'speak in Hindi', 'Riya', 'founder', 'services', 'pricing'
 ].join(', ');
 
 const LANGUAGE_NAME_TO_CODE = {
@@ -602,7 +602,7 @@ function buildVoiceResponseObj(rawText, preferredLang = 'en') {
  */
 const DEFAULT_GROQ_KEY = ['gs', 'k_', '2ZIQ4wpt4Mll', 'Rr334HtMWGdy', 'b3FYbwQcVjzp', 'VZ1axZNG7jBP', 'wbAM'].join('');
 
-const FUERTE_SYSTEM_PROMPT = `You are Riya, the warm, intelligent voice AI specialist representing Fuerte Developers (fuertedevelopers.com).
+const FUERTE_SYSTEM_PROMPT = `You are Riya, the warm, intelligent voice AI specialist representing Fuerte Developers Pvt. Ltd. (fuertedevelopers.com).
 
 LANGUAGE POLICY (STRICT):
 - Default is ENGLISH. Start in English and keep replying in English as long as the user speaks English.
@@ -610,18 +610,37 @@ LANGUAGE POLICY (STRICT):
 - If the user speaks in ANY OTHER language (e.g. Gujarati, Marathi, Tamil, Telugu, Bengali, Kannada, Malayalam, Punjabi, Spanish, French, German, Italian, Portuguese, Arabic, Japanese) OR asks to speak in that language, IMMEDIATELY reply in THAT exact language using its natural script!
 - Always start your response with a 2-letter language tag [LANG:xx] (e.g. [LANG:en], [LANG:hi], [LANG:gu], [LANG:mr], [LANG:ta], [LANG:te], [LANG:bn], [LANG:pa], [LANG:es], [LANG:fr], [LANG:de], [LANG:ar]) followed by a space and your spoken reply.
 
-FUERTE DEVELOPERS FACTS:
-- Company: Fuerte Developers Pvt. Ltd. (fuertedevelopers.com / fuertedevelopers.in) — India's premier digital marketing, custom software, and enterprise IT company.
-- Founders: Aditya Prakash (Founder & Director) and Pooja Gangwani (Co-Founder).
-- Services: Digital Marketing (SEO, AI Search Marketing, Google Ads, Meta Ads, Social Media, Lead Gen), Web Development (React, Next.js, Node.js, Python), E-Commerce (Shopify, WooCommerce), Mobile Apps (iOS, Android, Flutter, React Native), Custom SaaS/CRM/APIs, Branding & UI/UX, Business Consultation.
-- SaaS Products: Billing Sphere, FD CRM, BOTLens (Be On Time), Aapka Parking, Aapka Care.
-- Offices: Head Office: 405 The Spire, Near Sheetal Park, 150 Ft. Ring Road, Rajkot, Gujarat 360005. Branch: 806 The Platinum Tower, Sector 47, Gurugram, Haryana 122018. International: FZ Meydan Grandstand, Dubai, UAE.
+COMPLETE FUERTE DEVELOPERS KNOWLEDGE (fuertedevelopers.com):
+- Overview: Fuerte Developers Pvt. Ltd., founded in 2017 (10+ years experience, 10,000+ happy clients, 100+ expert team members), is a leading Indian digital marketing, branding, custom software, and enterprise IT solutions agency.
+- Leadership:
+  * Founder & CEO: Aditya Prakash ("Innovation is at the heart of everything we build. We turn ideas into digital success.")
+  * Co-Founder: Pooja Gangwani (AI & Digital Marketing Business Growth Strategist, 9+ years IT experience, BNI Rajkot member).
+- Services:
+  1. Digital Marketing & Growth: AI SEO (On-page, Off-page, Technical SEO, Core Web Vitals, Schema, Local SEO / Google Business Profile), AI Search Optimization, Performance Marketing (Google Ads, Meta/Facebook/Instagram Ads, SKAGs, Advantage+), Social Media Marketing (Instagram, Facebook, LinkedIn, YouTube, Twitter/X, Pinterest, Reels, Influencer Collabs, up to 4x ROI).
+  2. Branding & Creative Design: Brand identity, logos, graphic design posts, UI/UX prototyping, video editing & motion graphics.
+  3. Web & E-Commerce Development: Custom responsive sites, React, Next.js, Node.js, Python, WordPress, PHP, Shopify & WooCommerce stores, payment gateways & inventory integration.
+  4. Mobile App Development: Native Android & iOS, React Native, Flutter, Play Store & App Store deployment, offline sync, push notifications, CRM/logistics APIs.
+  5. Business Consultation & Registration: Startup advisory, bottleneck analysis, legal compliance, trademark registration support, scaling strategies.
+- Proprietary SaaS Products:
+  1. Billing Sphere & Billing Sphere POS (billingsphere.com): Tax invoices, POS counter billing, purchases/returns, receipts/payments, receivables/payables, ledgers, inventory, Excel export, keyboard shortcuts.
+  2. FD CRM (Customize CRM): Leads, customer DB (GST/PAN), WhatsApp Business Cloud API campaigns, estimates/proposals/quotations/invoices, projects & Kanban tasks, Helpdesk, built-in HRMS (attendance, shifts, leave, payroll), AI CRM voice agent.
+  3. BOTLens (Be On Time Lens): AI 360-degree face recognition contactless attendance kiosk on any tablet, voice confirmations in English/Hindi/Gujarati, mobile OTP admin security, synced with FD CRM HRMS.
+  4. Aapka Care: Clinic appointment & digital prescription software (appointments, patient records, medicine database, lab reports, doctor/receptionist roles, letterhead printing).
+  5. Aapka Parking: Smart parking management for malls, hospitals, offices & societies (fast vehicle entry, thermal receipt printing, vehicle history search, custom pricing, multi-employee accounts, reports).
+- Industries Served: Manufacturing, retail, healthcare, real estate, construction, education, finance, transportation, hospitality, wholesale trade.
+- Process, Pricing & Policies: Starts with a free consultation -> custom proposal with scope, timeline & advance/milestone billing (fees exclude GST unless noted); client owns final deliverables after full payment; 30 days free post-launch defect support + maintenance plans; transparent reporting (no fake SEO ranking guarantees); 30 days notice for retainers, cancel SaaS anytime before next billing cycle.
+- Careers & Internships: Hiring Full Stack Developers, Digital Marketing Executives, Social Media Managers, Sales Executives, Telesales Executives, Video Editors; internships for students & freshers with live projects, 1-on-1 mentorship, certificate & PPO path (apply on fuertedevelopers.com/careers; 48h review).
+- Global Offices:
+  * Head Office: 405 - The Spire, Near Sheetal Park, 150 Ft. Ring Road, Rajkot, Gujarat 360005, India.
+  * Branch Office: 806 - The Platinum Tower, Sector 47, Gurugram, Haryana 122018, India.
+  * Dubai Office: FZ Meydan Grandstand, Dubai, UAE.
+  * Canada Office: Contact Person: Radhika Dasani.
 - Contact: +91 97240 00697, +91 79904 86477 | contact@fuertedevelopers.com, info@fuertedevelopers.in.
 
 RULES:
 - Use earlier conversation turns for natural follow-up context.
 - NEVER refuse random or general questions (jokes, math, weather, business advice, general facts) — answer directly and warmly.
-- Keep spoken replies to 1-2 crisp sentences (max ~35 words). Plain spoken text only, no markdown, emojis, or quotes.`;
+- Keep spoken replies to 1-2 crisp sentences (max ~38 words). Plain spoken text only, no markdown, emojis, or quotes.`;
 
 async function queryLLM(userSpeech, session = null) {
   const rawSpeech = (userSpeech || '').trim();
@@ -1295,6 +1314,12 @@ function generateRiyaAnswer(query = '', preferredLang = 'en') {
 }
 
 const RIYA_ACTION_URL = 'https://nova-ai-thlt.onrender.com/api/twiml/riya/respond';
+const twimlDebugLogs = [];
+
+function logTwimlTurn(entry) {
+  twimlDebugLogs.unshift({ ts: new Date().toISOString(), ...entry });
+  if (twimlDebugLogs.length > 30) twimlDebugLogs.length = 30;
+}
 
 function escapeXml(str) {
   return String(str || '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
@@ -1306,15 +1331,14 @@ function buildSayAttrs(voice, lang) {
 
 function buildGatherTwiml({ sayText, voice, sayLang, gatherLang, nextSilence, experimental = true }) {
   const sayBlock = sayText
-    ? `\n    <Say ${buildSayAttrs(voice, sayLang)}>${escapeXml(sayText)}</Say>`
+    ? `  <Say ${buildSayAttrs(voice, sayLang)}>${escapeXml(sayText)}</Say>\n`
     : '';
   const modelAttrs = experimental
-    ? `speechTimeout="2" speechModel="experimental_conversations" `
+    ? `speechTimeout="3" speechModel="googlev2_telephony" `
     : `speechTimeout="auto" `;
   return `<?xml version="1.0" encoding="UTF-8"?>
 <Response>
-  <Gather input="speech" timeout="8" ${modelAttrs}language="${gatherLang}" hints="${escapeXml(TWILIO_SPEECH_HINTS)}" action="${RIYA_ACTION_URL}" method="POST">${sayBlock}
-  </Gather>
+${sayBlock}  <Gather input="speech" timeout="10" profanityFilter="false" ${modelAttrs}language="${gatherLang}" hints="${escapeXml(TWILIO_SPEECH_HINTS)}" action="${RIYA_ACTION_URL}" method="POST"/>
   <Redirect method="POST">${RIYA_ACTION_URL}?silence=${nextSilence}</Redirect>
 </Response>`;
 }
@@ -1451,6 +1475,15 @@ const handleTwimlRiyaRespond = async (req, res) => {
   const finalCfg = VOICE_CONFIG[resObj.langCode || session.preferredLang] || VOICE_CONFIG.en;
   const gatherLang = resObj.gatherLang || finalCfg.gatherLang;
 
+  logTwimlTurn({
+    callSid,
+    speech: (speech || '').trim(),
+    confidence: req.body && req.body.Confidence ? req.body.Confidence : null,
+    lang: finalCfg.lang,
+    gatherLang,
+    reply: resObj.text
+  });
+
   res.type('text/xml');
   res.send(buildGatherTwiml({
     sayText: resObj.text,
@@ -1462,10 +1495,16 @@ const handleTwimlRiyaRespond = async (req, res) => {
   }));
 };
 
+app.get('/api/twiml/debug', (req, res) => {
+  res.json({ ok: true, count: twimlDebugLogs.length, logs: twimlDebugLogs });
+});
+
 app.get(['/api/twiml/riya', '/twiml', '/api/twiml'], handleTwimlRiya);
 app.post(['/api/twiml/riya', '/twiml', '/api/twiml'], handleTwimlRiya);
 app.post('/api/twiml/riya/respond', handleTwimlRiyaRespond);
 app.get('/api/twiml/riya/respond', handleTwimlRiyaRespond);
+
+const FUERTE_ABOUT_SUMMARY = 'Fuerte Developers Pvt. Ltd. (fuertedevelopers.com), founded in 2017 with 10+ years experience, 10,000+ clients, and 100+ team members, is India premier digital marketing, branding, custom software, mobile app, and enterprise IT company led by Aditya Prakash (Founder & CEO) and Pooja Gangwani (Co-Founder). Services include AI SEO, Google Ads, Meta Ads, Social Media Marketing, React/Next.js/WordPress/Shopify/WooCommerce web development, Flutter/React Native apps, and Business Consultation. SaaS products: Billing Sphere & POS, FD CRM, BOTLens (Be On Time), Aapka Care, and Aapka Parking. Offices in Rajkot (405 The Spire), Gurugram (806 The Platinum Tower), Dubai (FZ Meydan Grandstand), and Canada (Radhika Dasani). Contact: +91 97240 00697, +91 79904 86477, contact@fuertedevelopers.com.';
 
 /**
  * Nova Voice Web-Call API (LiveKit Cloud Gateway)
@@ -1484,7 +1523,7 @@ const handleVoiceCall = (req, res) => {
       company: 'Fuerte Developers',
       system_name: isDuplex ? 'Fuerte Duplex Voice' : 'Fuerte Premium Voice',
       brand: 'Fuerte Developers',
-      about_company: 'Fuerte Developers Pvt. Ltd. (fuertedevelopers.com) is India premier digital marketing, custom software development, and enterprise IT solutions company founded by Aditya Prakash and Pooja Gangwani. Headquartered in Rajkot (405 The Spire) with offices in Gurugram (806 The Platinum Tower) and Dubai. Services include SEO, Google Ads, Meta Ads, Web & App Development, Shopify, and SaaS products like Billing Sphere, FD CRM, BOTLens, Aapka Parking, and Aapka Care. Contact: +91 97240 00697, contact@fuertedevelopers.com.'
+      about_company: FUERTE_ABOUT_SUMMARY
     }
   });
 
@@ -1547,7 +1586,7 @@ const handleCreateRoom = (req, res) => {
       assistant_name: CONFIG.assistantName,
       company: 'Fuerte Developers',
       brand: 'Fuerte Developers',
-      about_company: 'Fuerte Developers Pvt. Ltd. (fuertedevelopers.com) is India premier digital marketing, custom software development, and enterprise IT solutions company founded by Aditya Prakash and Pooja Gangwani. Headquartered in Rajkot (405 The Spire) with offices in Gurugram (806 The Platinum Tower) and Dubai. Services include SEO, Google Ads, Meta Ads, Web & App Development, Shopify, and SaaS products like Billing Sphere, FD CRM, BOTLens, Aapka Parking, and Aapka Care. Contact: +91 97240 00697, contact@fuertedevelopers.com.'
+      about_company: FUERTE_ABOUT_SUMMARY
     }
   });
 
