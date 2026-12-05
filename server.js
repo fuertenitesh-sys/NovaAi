@@ -670,17 +670,19 @@ async function queryLLM(userSpeech, session = null) {
           body: JSON.stringify({
             ...modelCfg,
             messages,
-            max_tokens: 180,
+            max_tokens: 450,
             temperature: 0.6
           }),
           signal: controller.signal
         });
 
         if (res.ok) {
-          clearTimeout(timeoutId);
           const d = await res.json();
           const result = buildVoiceResponseObj(d.choices?.[0]?.message?.content, preferredLang);
-          if (result) return result;
+          if (result) {
+            clearTimeout(timeoutId);
+            return result;
+          }
         } else {
           const errBody = await res.text().catch(() => '');
           console.warn(`⚠️ [Groq ${modelCfg.model} HTTP ${res.status}] ${errBody.slice(0, 160)}`);
@@ -703,7 +705,7 @@ async function queryLLM(userSpeech, session = null) {
           }],
           generationConfig: {
             temperature: 0.6,
-            maxOutputTokens: 180
+            maxOutputTokens: 450
           }
         }),
         signal: controller.signal
@@ -726,7 +728,7 @@ async function queryLLM(userSpeech, session = null) {
         body: JSON.stringify({
           model: 'gpt-4o-mini',
           messages,
-          max_tokens: 180,
+          max_tokens: 450,
           temperature: 0.6
         }),
         signal: controller.signal
