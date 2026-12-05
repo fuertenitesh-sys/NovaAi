@@ -665,7 +665,7 @@ async function queryLLM(userSpeech, session = null) {
   const activeCfg = VOICE_CONFIG[preferredLang] || VOICE_CONFIG.en;
   const langInstruction = preferredLang === 'en'
     ? '\n\nCURRENT SESSION LANGUAGE: ENGLISH. You MUST reply in English with [LANG:en] unless the caller explicitly asked to switch languages or spoke a clear, complete non-English sentence.'
-    : `\n\nCURRENT SESSION LANGUAGE: ${activeCfg.name.toUpperCase()} (${preferredLang}). Reply in ${activeCfg.name} with [LANG:${preferredLang}] unless the caller switched to English or another language in this message.`;
+    : `\n\nCURRENT SESSION LANGUAGE: ${activeCfg.name.toUpperCase()} (${preferredLang}). Reply ONLY in ${activeCfg.name} using its native script (never mix Hindi into ${activeCfg.name}) with [LANG:${preferredLang}] unless the caller switched to English or another language.`;
 
   const historyMessages = session && Array.isArray(session.history)
     ? session.history.slice(-6)
