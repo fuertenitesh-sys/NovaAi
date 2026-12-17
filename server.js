@@ -322,55 +322,53 @@ app.post('/api/phone-call', async (req, res) => {
         formParams.append('StatusCallbackEvent', ev);
       });
 
-      const postData = formParams.toString();
-
       const auth = Buffer.from(`${twilioAccountSid}:${twilioAuthToken}`).toString('base64');
-      const twilioReq = https.request({
-        hostname: 'api.twilio.com',
-        path: `/2010-04-01/Accounts/${twilioAccountSid}/Calls.json`,
-        method: 'POST',
-        headers: {
-          'Authorization': `Basic ${auth}`,
-          'Content-Type': 'application/x-www-form-urlencoded',
-          'Content-Length': Buffer.byteLength(postData)
-        }
-      }, twilioRes => {
-        let twData = '';
-        twilioRes.on('data', c => twData += c);
-        twilioRes.on('end', () => {
-          try {
-            const parsed = JSON.parse(twData);
-            if (parsed.sid) {
-              return res.json({
-                ok: true,
-                success: true,
-                provider: 'twilio',
-                callId: parsed.sid,
-                phoneNumber: fullNumber,
-                status: parsed.status,
-                message: `Calling ${fullNumber} via Twilio Voice.`
-              });
-            } else {
-              return res.status(400).json({
-                ok: false,
-                error: parsed.message || 'Twilio call failed',
-                code: parsed.code
-              });
-            }
-          } catch (e) {
-            return res.json({ ok: true, provider: 'twilio', message: 'Call queued via Twilio.' });
-          }
-        });
-      });
+      const callsEndpoint = `https://api.twilio.com/2010-04-01/Accounts/${twilioAccountSid}/Calls.json`;
+      const callHeaders = {
+        'Authorization': `Basic ${auth}`,
+        'Content-Type': 'application/x-www-form-urlencoded'
+      };
 
-      twilioReq.on('error', err => {
+      const postTwilioCall = async (params) => {
+        const r = await fetch(callsEndpoint, { method: 'POST', headers: callHeaders, body: params.toString() });
+        const raw = await r.text();
+        let parsed = {};
+        try { parsed = JSON.parse(raw); } catch {}
+        return { ok: r.ok, status: r.status, parsed };
+      };
+
+      try {
+        let result = await postTwilioCall(formParams);
+        // Twilio Trial accounts disallow Timeout / StatusCallback params -> auto-retry with basic params
+        if (!result.ok && /trial accounts have limited|disallowed parameters/i.test(result.parsed.message || '')) {
+          const basicParams = new URLSearchParams({ To: fullNumber, From: twilioPhoneNumber, Url: twilioTwimlUrl });
+          result = await postTwilioCall(basicParams);
+        }
+
+        if (result.parsed && result.parsed.sid) {
+          const s = getCallSession(result.parsed.sid);
+          s.callerPhone = fullNumber;
+          s.callerName = callRecord.name;
+          return res.json({
+            ok: true,
+            success: true,
+            provider: 'twilio',
+            callId: result.parsed.sid,
+            phoneNumber: fullNumber,
+            status: result.parsed.status,
+            message: `Calling ${fullNumber} via Twilio Voice.`
+          });
+        }
+
+        return res.status(400).json({
+          ok: false,
+          error: (result.parsed && result.parsed.message) || 'Twilio call failed',
+          code: result.parsed && result.parsed.code
+        });
+      } catch (err) {
         console.error('Twilio error:', err);
         return res.status(500).json({ ok: false, error: err.message });
-      });
-
-      twilioReq.write(postData);
-      twilioReq.end();
-      return;
+      }
     }
 
     // Default / Proof of Concept Simulation Mode (Ready for Production credentials)
@@ -1714,12 +1712,16 @@ function buildGatherTwiml({ sayText, voice, sayLang, gatherLang, nextSilence }) 
  */
 const handleTwimlRiya = (req, res) => {
   const callSid = (req.body && req.body.CallSid) || req.query.CallSid || '';
-  if (callSid) {
-    callSessions.delete(callSid);
-  }
+  const prev = callSid ? callSessions.get(callSid) : null;
+  if (callSid) callSessions.delete(callSid);
   const session = getCallSession(callSid);
+  if (prev) {
+    session.callerPhone = prev.callerPhone || '';
+    session.callerName = prev.callerName || '';
+  }
   session.preferredLang = 'en';
   session.lastAssistantText = INITIAL_GREETING;
+  logTwimlTurn({ callSid: callSid || 'twiml_init', speech: '[TWIML_INIT]', confidence: null, lang: 'en-IN', gatherLang: 'multi', reply: INITIAL_GREETING });
 
   res.type('text/xml');
   res.send(`<?xml version="1.0" encoding="UTF-8"?>
@@ -2206,10 +2208,12 @@ relayWss.on('connection', (ws) => {
 
     if (msg.type === 'setup') {
       callSid = msg.callSid || `relay_${Date.now()}`;
+      const prev = callSessions.get(callSid);
       callSessions.delete(callSid);
       const session = getCallSession(callSid);
       session.callSid = callSid;
-      session.callerPhone = msg.to || msg.from || '';
+      session.callerPhone = (prev && prev.callerPhone) || msg.to || msg.from || '';
+      session.callerName = (prev && prev.callerName) || '';
       session.preferredLang = 'en';
       session.relayConnected = true;
       session.lastAssistantText = INITIAL_GREETING;
@@ -2313,6 +2317,20 @@ relayWss.on('connection', (ws) => {
 
     if (msg.type === 'error') {
       logTwimlTurn({ callSid, speech: '[RELAY_ERROR]', confidence: null, lang: 'en-IN', gatherLang: 'multi', reply: JSON.stringify(msg) });
+    }
+  });
+
+  ws.on('close', () => {
+    if (activeAbort) {
+      activeAbort.abort();
+      activeAbort = null;
+    }
+    if (callSid && callSessions.has(callSid)) {
+      const session = callSessions.get(callSid);
+      if (session && ((session.history && session.history.length > 1) || session.leadSaved)) {
+        saveCallLead(callSid, session, 'Voice Relay Call Ended').catch(() => {});
+      }
+      callSessions.delete(callSid);
     }
   });
 });
