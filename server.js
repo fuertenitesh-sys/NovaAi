@@ -19,6 +19,7 @@ const https = require('https');
 const path = require('path');
 const fs = require('fs');
 const mongoose = require('mongoose');
+const { WebSocketServer } = require('ws');
 
 const Lead = require('./models/Lead');
 
@@ -466,12 +467,13 @@ const VOICE_CONFIG = {
 };
 
 const TWILIO_SPEECH_HINTS = [
+  'yes', 'haan', 'ha', 'yeah', 'no', 'nahi', 'ok', 'okay', 'ji', 'sure', 'please', 'tell me',
   'Fuerte Developers', 'Fuerte', 'Aditya Prakash', 'Pooja Gangwani', 'Radhika Dasani',
   'Billing Sphere', 'Billing Sphere POS', 'FD CRM', 'BOTLens', 'Be On Time', 'Aapka Parking', 'Aapka Care',
   'Rajkot', 'Gurugram', 'Dubai', 'Canada', 'digital marketing', 'SEO', 'Google Ads', 'Meta Ads',
   'Shopify', 'WooCommerce', 'Flutter', 'React Native', 'website', 'mobile app', 'internship', 'careers',
   'Hindi', 'English', 'Gujarati', 'Marathi', 'Tamil', 'Telugu', 'Bengali', 'Punjabi', 'Spanish', 'French',
-  'Hindi me baat karo', 'speak in Hindi', 'Riya', 'founder', 'services', 'pricing'
+  'Hindi me baat karo', 'speak in Hindi', 'Riya', 'founder', 'services', 'pricing', 'product', 'products'
 ].join(', ');
 
 const LANGUAGE_NAME_TO_CODE = {
@@ -603,6 +605,188 @@ function buildVoiceResponseObj(rawText, preferredLang = 'en') {
     lang: cfg.lang,
     gatherLang: cfg.gatherLang
   };
+}
+
+function preprocessVoiceInput(rawSpeech, confidence, session) {
+  let speech = (rawSpeech || '').trim();
+  const isHindiSession = session && session.preferredLang === 'hi';
+  const cfg = VOICE_CONFIG[session ? session.preferredLang : 'en'] || VOICE_CONFIG.en;
+
+  const isShortValid = /^(yes|yeah|yep|yup|no|nope|ok|okay|ha|haan|ji|nahi|hello|hi|hey|sure|please|thanks|thank you|bye|alvida|tata)$/i.test(speech);
+  const confNum = (confidence !== null && confidence !== undefined && confidence !== '') ? parseFloat(confidence) : null;
+
+  // 1. Low-confidence noise guard (e.g. 0.038 "Hindi gane")
+  if (confNum !== null && !Number.isNaN(confNum) && confNum > 0 && confNum < 0.42 && !isShortValid) {
+    const clarifyText = isHindiSession
+      ? 'माफ कीजिए, आपकी आवाज़ साफ नहीं आई। कृपया एक बार फिर से बोलिए?'
+      : "Sorry, I didn't catch that clearly. Could you please repeat that?";
+    return { directResponse: { text: clarifyText, langCode: cfg === VOICE_CONFIG.hi ? 'hi' : 'en', ...cfg } };
+  }
+
+  // 2. Phonetic STT misrecognition fixes common on Indian telephony
+  speech = speech
+    .replace(/\b(40|forty|for the|fort|ferti|fuerty|puerta|farti)\s+developers?\b/gi, 'Fuerte Developers')
+    .replace(/\b(bot\s*lens|boat\s*lens|bought\s*lens)\b/gi, 'BOTLens')
+    .replace(/\b(billing\s*fear|building\s*sphere)\b/gi, 'Billing Sphere')
+    .replace(/\b(restaurant\s*karm|restaurant\s*karam|कॉम|कर्म)\b/gi, 'CRM')
+    .replace(/\b(aapka\s*pair|apka\s*care)\b/gi, 'Aapka Care')
+    .replace(/\b(aansu)\s+(restaurant|hotel|shop|business)/gi, '$2');
+
+  if (/\bhindi\s*(gane|gaane|gana)\b/i.test(speech) && (confNum === null || confNum < 0.6)) {
+    speech = 'Hindi me baat karo';
+  }
+
+  // 3. Guard against STT mishearing "Fuerte / product ke bare mein" as "Happy Birthday"
+  if (/\bhappy\s*birthday\b/i.test(speech)) {
+    const clarifyText = isHindiSession
+      ? 'आवाज़ थोड़ी साफ नहीं आई — क्या आप Fuerte Developers या हमारे प्रोडक्ट्स Billing Sphere, FD CRM, BOTLens, Aapka Care या Aapka Parking के बारे में पूछ रहे हैं?'
+      : 'I think the audio was a little unclear — did you mean Fuerte Developers or one of our products like Billing Sphere, FD CRM, BOTLens, Aapka Care, or Aapka Parking?';
+    return { directResponse: { text: clarifyText, langCode: isHindiSession ? 'hi' : 'en', ...cfg } };
+  }
+
+  // 4. Guard against clipped subject-less fragments (e.g. "के बारे में बताइए" / "tell me about")
+  if (/^(के\s*बारे\s*में\s*बताइए[।.]?|ke\s*ba?re\s*mein?\s*bata(o|iye)|tell\s*me\s*about|about\s*what)[.!?\s]*$/i.test(speech)) {
+    const clarifyText = isHindiSession
+      ? 'जी ज़रूर, आप Fuerte Developers की किस सर्विस या प्रोडक्ट के बारे में जानना चाहते हैं — जैसे वेबसाइट, डिजिटल मार्केटिंग, Billing Sphere, FD CRM, या BOTLens?'
+      : 'Sure, which Fuerte Developers service or product would you like to know about — such as SEO, websites, Billing Sphere, FD CRM, or BOTLens?';
+    return { directResponse: { text: clarifyText, langCode: isHindiSession ? 'hi' : 'en', ...cfg } };
+  }
+
+  return { cleanSpeech: speech };
+}
+
+async function streamLLMToRelay(ws, cleanSpeech, session, abortSignal) {
+  const groqKey = process.env.GROQ_API_KEY || DEFAULT_GROQ_KEY;
+  if (!groqKey) return null;
+
+  const preferredLang = session ? session.preferredLang : 'en';
+  const activeCfg = VOICE_CONFIG[preferredLang] || VOICE_CONFIG.en;
+  const langInstruction = preferredLang === 'en'
+    ? '\n\nCURRENT SESSION LANGUAGE: ENGLISH. You MUST reply in English with [LANG:en] unless the caller explicitly asked to switch languages or spoke a clear, complete non-English sentence.'
+    : `\n\nCURRENT SESSION LANGUAGE: ${activeCfg.name.toUpperCase()} (${preferredLang}). Reply ONLY in ${activeCfg.name} using its native script (never mix Hindi into ${activeCfg.name}) with [LANG:${preferredLang}] unless the caller switched to English or another language.`;
+
+  const historyMessages = session && Array.isArray(session.history)
+    ? session.history.slice(-6)
+    : [];
+
+  const messages = [
+    { role: 'system', content: FUERTE_SYSTEM_PROMPT + langInstruction },
+    ...historyMessages,
+    { role: 'user', content: cleanSpeech }
+  ];
+
+  const groqModels = [
+    { model: 'qwen/qwen3.8-27b' },
+    { model: 'openai/gpt-oss-20b', reasoning_effort: 'low' }
+  ];
+
+  for (const modelCfg of groqModels) {
+    try {
+      const res = await fetch('https://api.groq.com/openai/v1/chat/completions', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'Authorization': `Bearer ${groqKey}`
+        },
+        body: JSON.stringify({
+          ...modelCfg,
+          messages,
+          max_tokens: 450,
+          temperature: 0.6,
+          stream: true
+        }),
+        signal: abortSignal
+      });
+
+      if (!res.ok || !res.body) {
+        if (res.status !== 429 && res.status < 500) break;
+        continue;
+      }
+
+      const reader = res.body.getReader();
+      const decoder = new TextDecoder();
+      let sseBuf = '';
+      let fullRaw = '';
+      let headerResolved = false;
+      let resolvedCode = preferredLang;
+      let sentAnyToken = false;
+
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        sseBuf += decoder.decode(value, { stream: true });
+        const lines = sseBuf.split('\n');
+        sseBuf = lines.pop() || '';
+
+        for (const line of lines) {
+          const trimmed = line.trim();
+          if (!trimmed.startsWith('data:')) continue;
+          const payload = trimmed.slice(5).trim();
+          if (payload === '[DONE]') continue;
+          try {
+            const parsed = JSON.parse(payload);
+            const delta = parsed.choices?.[0]?.delta?.content;
+            if (!delta) continue;
+            fullRaw += delta;
+
+            if (!headerResolved) {
+              // Wait until [LANG:xx] prefix or 14 chars arrives before emitting TTS tokens
+              const tagMatch = fullRaw.match(/^\s*\[LANG:([a-z]{2})\]\s*/i);
+              if (tagMatch) {
+                const code = tagMatch[1].toLowerCase();
+                if (VOICE_CONFIG[code]) resolvedCode = code;
+                const firstClean = fullRaw.slice(tagMatch[0].length).replace(/[*#_`]/g, '');
+                headerResolved = true;
+                if (resolvedCode !== session.preferredLang && ws.readyState === 1) {
+                  const targetCfg = VOICE_CONFIG[resolvedCode] || VOICE_CONFIG.en;
+                  ws.send(JSON.stringify({
+                    type: 'language',
+                    session: { ttsLanguage: targetCfg.lang, transcriptionLanguage: 'multi' }
+                  }));
+                }
+                if (firstClean && ws.readyState === 1) {
+                  ws.send(JSON.stringify({ type: 'text', token: firstClean, last: false }));
+                  sentAnyToken = true;
+                }
+              } else if (fullRaw.length >= 14 || (!fullRaw.trimStart().startsWith('[') && fullRaw.length >= 4)) {
+                headerResolved = true;
+                const firstClean = fullRaw.replace(/[*#_`]/g, '');
+                if (firstClean && ws.readyState === 1) {
+                  ws.send(JSON.stringify({ type: 'text', token: firstClean, last: false }));
+                  sentAnyToken = true;
+                }
+              }
+            } else {
+              const cleanDelta = delta.replace(/[*#_`]/g, '');
+              if (cleanDelta && ws.readyState === 1) {
+                ws.send(JSON.stringify({ type: 'text', token: cleanDelta, last: false }));
+                sentAnyToken = true;
+              }
+            }
+          } catch {}
+        }
+      }
+
+      if (!headerResolved && fullRaw.trim() && ws.readyState === 1) {
+        const cleaned = buildVoiceResponseObj(fullRaw, preferredLang);
+        if (cleaned) {
+          resolvedCode = cleaned.langCode;
+          ws.send(JSON.stringify({ type: 'text', token: cleaned.text, last: false }));
+          sentAnyToken = true;
+        }
+      }
+
+      if (sentAnyToken && ws.readyState === 1) {
+        ws.send(JSON.stringify({ type: 'text', token: '', last: true }));
+      }
+
+      const finalObj = buildVoiceResponseObj(fullRaw, resolvedCode);
+      if (finalObj) return finalObj;
+    } catch (err) {
+      if (err.name === 'AbortError') return { aborted: true };
+    }
+  }
+  return null;
 }
 
 /**
@@ -1323,11 +1507,13 @@ function generateRiyaAnswer(query = '', preferredLang = 'en') {
 }
 
 const RIYA_ACTION_URL = 'https://nova-ai-thlt.onrender.com/api/twiml/riya/respond';
+const RIYA_CONNECT_FALLBACK_URL = 'https://nova-ai-thlt.onrender.com/api/twiml/riya/connect-fallback';
+const RIYA_RELAY_WSS_URL = 'wss://nova-ai-thlt.onrender.com/api/twiml/relay';
 const twimlDebugLogs = [];
 
 function logTwimlTurn(entry) {
   twimlDebugLogs.unshift({ ts: new Date().toISOString(), ...entry });
-  if (twimlDebugLogs.length > 30) twimlDebugLogs.length = 30;
+  if (twimlDebugLogs.length > 50) twimlDebugLogs.length = 50;
 }
 
 function escapeXml(str) {
@@ -1340,17 +1526,20 @@ function buildSayAttrs(voice, lang) {
 
 function buildGatherTwiml({ sayText, voice, sayLang, gatherLang, nextSilence }) {
   const sayBlock = sayText
-    ? `  <Say ${buildSayAttrs(voice, sayLang)}>${escapeXml(sayText)}</Say>\n`
+    ? `\n    <Say ${buildSayAttrs(voice, sayLang)}>${escapeXml(sayText)}</Say>`
     : '';
   return `<?xml version="1.0" encoding="UTF-8"?>
 <Response>
-${sayBlock}  <Gather input="speech" timeout="10" speechTimeout="auto" profanityFilter="false" language="${gatherLang}" hints="${escapeXml(TWILIO_SPEECH_HINTS)}" action="${RIYA_ACTION_URL}" method="POST"/>
+  <Gather input="speech" timeout="5" speechTimeout="1" profanityFilter="false" language="${gatherLang}" hints="${escapeXml(TWILIO_SPEECH_HINTS)}" action="${RIYA_ACTION_URL}" method="POST">${sayBlock}
+  </Gather>
   <Redirect method="POST">${RIYA_ACTION_URL}?silence=${nextSilence}</Redirect>
 </Response>`;
 }
 
 /**
- * TwiML Webhook for Twilio Voice Outbound Calls (Riya Generative Voice Response)
+ * Primary TwiML Webhook for Twilio Voice Calls:
+ * Uses Twilio ConversationRelay (real-time Deepgram streaming STT + sub-second barge-in)
+ * with automatic <Connect action> fallback to fast <Gather> if ConversationRelay isn't enabled.
  */
 const handleTwimlRiya = (req, res) => {
   const callSid = (req.body && req.body.CallSid) || req.query.CallSid || '';
@@ -1361,6 +1550,42 @@ const handleTwimlRiya = (req, res) => {
   session.preferredLang = 'en';
   session.lastAssistantText = INITIAL_GREETING;
 
+  res.type('text/xml');
+  res.send(`<?xml version="1.0" encoding="UTF-8"?>
+<Response>
+  <Connect action="${RIYA_CONNECT_FALLBACK_URL}">
+    <ConversationRelay
+      url="${RIYA_RELAY_WSS_URL}"
+      welcomeGreeting="${escapeXml(INITIAL_GREETING)}"
+      welcomeGreetingInterruptible="any"
+      interruptible="any"
+      ttsLanguage="en-IN"
+      transcriptionLanguage="multi"
+      transcriptionProvider="Deepgram"
+      ttsProvider="ElevenLabs"
+      voice="mCQMfsqGDT6IDkEKR20a"
+      hints="${escapeXml(TWILIO_SPEECH_HINTS)}">
+      <Language code="en-IN" ttsProvider="ElevenLabs" voice="mCQMfsqGDT6IDkEKR20a" transcriptionProvider="Deepgram" />
+      <Language code="hi-IN" ttsProvider="ElevenLabs" voice="IvLWq57RKibBrqZGpQrC" transcriptionProvider="Deepgram" />
+    </ConversationRelay>
+  </Connect>
+</Response>`);
+};
+
+const handleTwimlConnectFallback = (req, res) => {
+  const callSid = (req.body && req.body.CallSid) || req.query.CallSid || '';
+  const callStatus = (req.body && req.body.CallStatus) || '';
+  const errorCode = (req.body && req.body.ErrorCode) || '';
+  console.log(`🔄 [Connect Fallback] CallSid=${callSid} | Status=${callStatus} | ErrorCode=${errorCode} | Body=${JSON.stringify(req.body || {})}`);
+  logTwimlTurn({ callSid, speech: '[CONNECT_FALLBACK]', confidence: errorCode || callStatus, lang: 'en-IN', gatherLang: 'en-IN', reply: JSON.stringify(req.body || {}) });
+
+  if (callStatus === 'completed' || callStatus === 'canceled') {
+    res.type('text/xml');
+    return res.send('<?xml version="1.0" encoding="UTF-8"?>\n<Response>\n  <Hangup/>\n</Response>');
+  }
+
+  const session = getCallSession(callSid);
+  session.lastAssistantText = INITIAL_GREETING;
   res.type('text/xml');
   res.send(buildGatherTwiml({
     sayText: INITIAL_GREETING,
@@ -1373,31 +1598,31 @@ const handleTwimlRiya = (req, res) => {
 
 const handleTwimlRiyaRespond = async (req, res) => {
   const callSid = (req.body && req.body.CallSid) || req.query.CallSid || '';
-  const speech = (req.body && (req.body.SpeechResult || req.body.speech)) || req.query.SpeechResult || '';
+  const rawSpeech = (req.body && (req.body.SpeechResult || req.body.speech)) || req.query.SpeechResult || '';
+  const confidence = req.body && req.body.Confidence ? req.body.Confidence : null;
   const silenceCount = parseInt(req.query.silence || (req.body && req.body.silence) || '0', 10);
   const session = getCallSession(callSid);
 
-  console.log(`🎙️ [Twilio Speech Received] CallSid=${callSid || 'none'} | Lang=${session.preferredLang} | User="${speech}" | Silence=${silenceCount}`);
+  console.log(`🎙️ [Twilio Speech Received] CallSid=${callSid || 'none'} | Lang=${session.preferredLang} | Conf=${confidence} | User="${rawSpeech}" | Silence=${silenceCount}`);
 
   // Ignore accidental speakerphone echo of Riya's own voice while <Say> is inside <Gather>
   const activeCfg = VOICE_CONFIG[session.preferredLang] || VOICE_CONFIG.en;
-  if (speech && isEchoOfAssistant(speech, session.lastAssistantText)) {
-    console.log(`🔇 [Echo Ignored] Filtered assistant echo: "${speech}"`);
+  if (rawSpeech && isEchoOfAssistant(rawSpeech, session.lastAssistantText)) {
+    console.log(`🔇 [Echo Ignored] Filtered assistant echo: "${rawSpeech}"`);
     res.type('text/xml');
     return res.send(buildGatherTwiml({
       sayText: null,
       voice: activeCfg.voice,
       sayLang: activeCfg.lang,
       gatherLang: activeCfg.gatherLang,
-      nextSilence: silenceCount,
-      experimental: activeCfg.experimental
+      nextSilence: silenceCount
     }));
   }
 
   // Check if caller wants to end the call explicitly
-  const isEndCall = speech && /^(bye|alvida|tata|cut the call|call cut karo|phone rakho|disconnect|goodbye|hang up)\b/i.test(speech.trim());
+  const isEndCall = rawSpeech && /^(bye|alvida|tata|cut the call|call cut karo|phone rakho|disconnect|goodbye|hang up)\b/i.test(rawSpeech.trim());
   if (isEndCall) {
-    const isHindiEnd = session.preferredLang === 'hi' || /alvida|tata|call cut karo|phone rakho/i.test(speech);
+    const isHindiEnd = session.preferredLang === 'hi' || /alvida|tata|call cut karo|phone rakho/i.test(rawSpeech);
     const endCfg = isHindiEnd ? VOICE_CONFIG.hi : VOICE_CONFIG.en;
     const endText = isHindiEnd
       ? 'Fuerte Developers से बात करने के लिए धन्यवाद। आपका दिन शुभ हो!'
@@ -1413,30 +1638,36 @@ const handleTwimlRiyaRespond = async (req, res) => {
 
   let resObj = null;
 
-  if (speech && speech.trim()) {
-    const cleanSpeech = speech.trim();
-    updateLanguagePreference(session, cleanSpeech);
+  if (rawSpeech && rawSpeech.trim()) {
+    const prep = preprocessVoiceInput(rawSpeech, confidence, session);
+    if (prep.directResponse) {
+      resObj = prep.directResponse;
+      session.lastAssistantText = resObj.text;
+    } else {
+      const cleanSpeech = prep.cleanSpeech;
+      updateLanguagePreference(session, cleanSpeech);
 
-    // 1. Try real LLM (Groq) with full conversation memory & Fuerte knowledge
-    resObj = await queryLLM(cleanSpeech, session);
+      // 1. Try real LLM (Groq) with full conversation memory & Fuerte knowledge
+      resObj = await queryLLM(cleanSpeech, session);
 
-    // 2. Fall back to domain intelligence engine respecting preferredLang
-    if (!resObj) {
-      resObj = generateRiyaAnswer(cleanSpeech, session.preferredLang);
+      // 2. Fall back to domain intelligence engine respecting preferredLang
+      if (!resObj) {
+        resObj = generateRiyaAnswer(cleanSpeech, session.preferredLang);
+      }
+
+      // Persist LLM-detected language choice for subsequent turns in this call
+      if (resObj.langCode && VOICE_CONFIG[resObj.langCode]) {
+        session.preferredLang = resObj.langCode;
+      }
+
+      // Store conversation turn for natural follow-up context
+      session.history.push({ role: 'user', content: cleanSpeech });
+      session.history.push({ role: 'assistant', content: resObj.text });
+      if (session.history.length > 16) {
+        session.history = session.history.slice(-16);
+      }
+      session.lastAssistantText = resObj.text;
     }
-
-    // Persist LLM-detected language choice for subsequent turns in this call
-    if (resObj.langCode && VOICE_CONFIG[resObj.langCode]) {
-      session.preferredLang = resObj.langCode;
-    }
-
-    // Store conversation turn for natural follow-up context
-    session.history.push({ role: 'user', content: cleanSpeech });
-    session.history.push({ role: 'assistant', content: resObj.text });
-    if (session.history.length > 16) {
-      session.history = session.history.slice(-16);
-    }
-    session.lastAssistantText = resObj.text;
   } else {
     // Silence detected (user didn't say anything or paused)
     if (silenceCount >= 3) {
@@ -1454,14 +1685,14 @@ const handleTwimlRiyaRespond = async (req, res) => {
     }
 
     const silencePromptsEn = [
-      "Are you still on the line? I'm listening, please feel free to tell me how I can help.",
-      "I'm here to assist you! Feel free to ask anything about Fuerte Developers or our services.",
-      "Hello? Is there anything you'd like to ask? I'm right here."
+      "Yes, I'm listening. Go ahead.",
+      "Feel free to ask anything about Fuerte Developers.",
+      "Hello? Are you still there?"
     ];
     const silencePromptsHi = [
-      "क्या आप लाइन पर हैं? मैं सुन रही हूँ, बताइए मैं आपकी क्या मदद कर सकती हूँ?",
-      "मैं आपकी मदद के लिए यहीं हूँ, आप Fuerte Developers या किसी भी सवाल के बारे में पूछ सकते हैं।",
-      "हेलो? क्या आप कुछ पूछना चाहते हैं? मैं सुन रही हूँ।"
+      "जी, मैं सुन रही हूँ। बताइए?",
+      "आप Fuerte Developers के बारे में कुछ भी पूछ सकते हैं।",
+      "हेलो? क्या आप सुन रहे हैं?"
     ];
     const isHi = session.preferredLang === 'hi';
     const prompts = isHi ? silencePromptsHi : silencePromptsEn;
@@ -1477,14 +1708,14 @@ const handleTwimlRiyaRespond = async (req, res) => {
     };
   }
 
-  const nextSilence = speech && speech.trim() ? 0 : silenceCount + 1;
+  const nextSilence = rawSpeech && rawSpeech.trim() ? 0 : silenceCount + 1;
   const finalCfg = VOICE_CONFIG[resObj.langCode || session.preferredLang] || VOICE_CONFIG.en;
   const gatherLang = resObj.gatherLang || finalCfg.gatherLang;
 
   logTwimlTurn({
     callSid,
-    speech: (speech || '').trim(),
-    confidence: req.body && req.body.Confidence ? req.body.Confidence : null,
+    speech: rawSpeech.trim(),
+    confidence,
     lang: finalCfg.lang,
     gatherLang,
     reply: resObj.text
@@ -1496,8 +1727,7 @@ const handleTwimlRiyaRespond = async (req, res) => {
     voice: resObj.voice,
     sayLang: resObj.lang,
     gatherLang,
-    nextSilence,
-    experimental: finalCfg.experimental
+    nextSilence
   }));
 };
 
@@ -1507,7 +1737,10 @@ app.get('/api/twiml/debug', (req, res) => {
 
 app.get(['/api/twiml/riya', '/twiml', '/api/twiml'], handleTwimlRiya);
 app.post(['/api/twiml/riya', '/twiml', '/api/twiml'], handleTwimlRiya);
+app.post('/api/twiml/riya/connect-fallback', handleTwimlConnectFallback);
+app.get('/api/twiml/riya/connect-fallback', handleTwimlConnectFallback);
 app.post('/api/twiml/riya/respond', handleTwimlRiyaRespond);
+app.get('/api/twiml/riya/respond', handleTwimlRiyaRespond);
 app.get('/api/twiml/riya/respond', handleTwimlRiyaRespond);
 
 const FUERTE_ABOUT_SUMMARY = 'Fuerte Developers Pvt. Ltd. (fuertedevelopers.com), founded in 2017 with 10+ years experience, 10,000+ clients, and 100+ team members, is India premier digital marketing, branding, custom software, mobile app, and enterprise IT company led by Aditya Prakash (Founder & CEO) and Pooja Gangwani (Co-Founder). Services include AI SEO, Google Ads, Meta Ads, Social Media Marketing, React/Next.js/WordPress/Shopify/WooCommerce web development, Flutter/React Native apps, and Business Consultation. SaaS products: Billing Sphere & POS, FD CRM, BOTLens (Be On Time), Aapka Care, and Aapka Parking. Offices in Rajkot (405 The Spire), Gurugram (806 The Platinum Tower), Dubai (FZ Meydan Grandstand), and Canada (Radhika Dasani). Contact: +91 97240 00697, +91 79904 86477, contact@fuertedevelopers.com.';
@@ -1718,14 +1951,110 @@ setInterval(() => {
     .catch(() => {});
 }, 8 * 60 * 1000);
 
-// Start Server
-app.listen(PORT, () => {
+// Start Server & attach Twilio ConversationRelay WebSocket
+const server = app.listen(PORT, () => {
   console.log(`\n======================================================`);
   console.log(`  🚀 Nova.ai Enterprise MERN Stack Server Running!`);
   console.log(`  🔗 Main URL:    http://localhost:${PORT}/`);
   console.log(`  🎙️ Voice Demo:  http://localhost:${PORT}/nova`);
-  console.log(`  ⚡ Voice Engine: LiveKit WebRTC Cloud Gateway`);
+  console.log(`  ⚡ Voice Engine: ConversationRelay + LiveKit Cloud`);
   console.log(`  🤖 Assistant:   ${CONFIG.assistantName} (${CONFIG.brandName})`);
   console.log(`  🍃 Database:    MongoDB / Mongoose ready`);
   console.log(`======================================================\n`);
+});
+
+const relayWss = new WebSocketServer({ server, path: '/api/twiml/relay' });
+
+relayWss.on('connection', (ws) => {
+  let callSid = '';
+  let activeAbort = null;
+
+  ws.on('message', async (raw) => {
+    let msg;
+    try {
+      msg = JSON.parse(raw.toString());
+    } catch {
+      return;
+    }
+
+    if (msg.type === 'setup') {
+      callSid = msg.callSid || `relay_${Date.now()}`;
+      callSessions.delete(callSid);
+      const session = getCallSession(callSid);
+      session.preferredLang = 'en';
+      session.lastAssistantText = INITIAL_GREETING;
+      logTwimlTurn({ callSid, speech: '[RELAY_SETUP]', confidence: null, lang: 'en-IN', gatherLang: 'multi', reply: INITIAL_GREETING });
+      return;
+    }
+
+    if (msg.type === 'interrupt') {
+      if (activeAbort) {
+        activeAbort.abort();
+        activeAbort = null;
+      }
+      return;
+    }
+
+    if (msg.type === 'prompt') {
+      const rawSpeech = (msg.voicePrompt || '').trim();
+      if (!rawSpeech) return;
+      const session = getCallSession(callSid || 'relay_default');
+
+      if (activeAbort) activeAbort.abort();
+      activeAbort = new AbortController();
+
+      // Check explicit end call
+      if (/^(bye|alvida|tata|cut the call|call cut karo|phone rakho|disconnect|goodbye|hang up)\b/i.test(rawSpeech)) {
+        const isHindiEnd = session.preferredLang === 'hi' || /alvida|tata|call cut karo|phone rakho/i.test(rawSpeech);
+        const endText = isHindiEnd
+          ? 'Fuerte Developers से बात करने के लिए धन्यवाद। आपका दिन शुभ हो!'
+          : 'Thank you for speaking with Fuerte Developers. Have a wonderful day ahead!';
+        ws.send(JSON.stringify({ type: 'text', token: endText, last: true }));
+        ws.send(JSON.stringify({ type: 'end' }));
+        if (callSid) callSessions.delete(callSid);
+        return;
+      }
+
+      const prep = preprocessVoiceInput(rawSpeech, null, session);
+      if (prep.directResponse) {
+        const r = prep.directResponse;
+        ws.send(JSON.stringify({ type: 'text', token: r.text, last: true }));
+        logTwimlTurn({ callSid, speech: rawSpeech, confidence: 'relay', lang: r.lang, gatherLang: 'multi', reply: r.text });
+        return;
+      }
+
+      const cleanSpeech = prep.cleanSpeech;
+      updateLanguagePreference(session, cleanSpeech);
+
+      let resObj = await streamLLMToRelay(ws, cleanSpeech, session, activeAbort.signal);
+      if (resObj && resObj.aborted) return;
+
+      if (!resObj) {
+        resObj = await queryLLM(cleanSpeech, session) || generateRiyaAnswer(cleanSpeech, session.preferredLang);
+        if (resObj.langCode && VOICE_CONFIG[resObj.langCode]) {
+          const targetCfg = VOICE_CONFIG[resObj.langCode];
+          if (resObj.langCode !== session.preferredLang) {
+            ws.send(JSON.stringify({ type: 'language', session: { ttsLanguage: targetCfg.lang, transcriptionLanguage: 'multi' } }));
+          }
+        }
+        ws.send(JSON.stringify({ type: 'text', token: resObj.text, last: true }));
+      }
+
+      if (resObj.langCode && VOICE_CONFIG[resObj.langCode]) {
+        session.preferredLang = resObj.langCode;
+      }
+      session.history.push({ role: 'user', content: cleanSpeech });
+      session.history.push({ role: 'assistant', content: resObj.text });
+      if (session.history.length > 16) session.history = session.history.slice(-16);
+      session.lastAssistantText = resObj.text;
+
+      const finalCfg = VOICE_CONFIG[session.preferredLang] || VOICE_CONFIG.en;
+      logTwimlTurn({ callSid, speech: rawSpeech, confidence: 'relay', lang: finalCfg.lang, gatherLang: 'multi', reply: resObj.text });
+      return;
+    }
+
+    if (msg.type === 'error') {
+      logTwimlTurn({ callSid, speech: '[RELAY_ERROR]', confidence: null, lang: 'en-IN', gatherLang: 'multi', reply: JSON.stringify(msg) });
+    }
+  });
 });
