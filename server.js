@@ -741,7 +741,8 @@ async function streamLLMToRelay(ws, cleanSpeech, session, abortSignal) {
                   const targetCfg = VOICE_CONFIG[resolvedCode] || VOICE_CONFIG.en;
                   ws.send(JSON.stringify({
                     type: 'language',
-                    session: { ttsLanguage: targetCfg.lang, transcriptionLanguage: 'multi' }
+                    ttsLanguage: targetCfg.lang,
+                    transcriptionLanguage: 'multi'
                   }));
                 }
                 if (firstClean && ws.readyState === 1) {
@@ -750,14 +751,15 @@ async function streamLLMToRelay(ws, cleanSpeech, session, abortSignal) {
                 }
               } else if (fullRaw.length >= 14 || (!fullRaw.trimStart().startsWith('[') && fullRaw.length >= 4)) {
                 headerResolved = true;
-                const firstClean = fullRaw.replace(/[*#_`]/g, '');
+                const firstClean = fullRaw.replace(/[*#_`]/g, '').trimStart();
                 if (firstClean && ws.readyState === 1) {
                   ws.send(JSON.stringify({ type: 'text', token: firstClean, last: false }));
                   sentAnyToken = true;
                 }
               }
             } else {
-              const cleanDelta = delta.replace(/[*#_`]/g, '');
+              const rawDelta = delta.replace(/[*#_`]/g, '');
+              const cleanDelta = sentAnyToken ? rawDelta : rawDelta.trimStart();
               if (cleanDelta && ws.readyState === 1) {
                 ws.send(JSON.stringify({ type: 'text', token: cleanDelta, last: false }));
                 sentAnyToken = true;
@@ -2038,7 +2040,7 @@ relayWss.on('connection', (ws) => {
         if (resObj.langCode && VOICE_CONFIG[resObj.langCode]) {
           const targetCfg = VOICE_CONFIG[resObj.langCode];
           if (resObj.langCode !== session.preferredLang) {
-            ws.send(JSON.stringify({ type: 'language', session: { ttsLanguage: targetCfg.lang, transcriptionLanguage: 'multi' } }));
+            ws.send(JSON.stringify({ type: 'language', ttsLanguage: targetCfg.lang, transcriptionLanguage: 'multi' }));
           }
         }
         ws.send(JSON.stringify({ type: 'text', token: resObj.text, last: true }));
