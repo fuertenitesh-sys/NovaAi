@@ -1707,8 +1707,9 @@ function buildGatherTwiml({ sayText, voice, sayLang, gatherLang, nextSilence }) 
 
 /**
  * Primary TwiML Webhook for Twilio Voice Calls:
- * Uses Twilio ConversationRelay (real-time Deepgram streaming STT + sub-second barge-in)
- * with automatic <Connect action> fallback to fast <Gather> if ConversationRelay isn't enabled.
+ * Defaults to universal Fast <Gather> (works on all Twilio Trial/Free-Unit & Paid accounts
+ * without dropping if Predictive/Generative AI terms aren't enabled yet).
+ * Set ENABLE_CONVERSATION_RELAY=true (or ?engine=relay) to route via <ConversationRelay> WebSocket.
  */
 const handleTwimlRiya = (req, res) => {
   const callSid = (req.body && req.body.CallSid) || req.query.CallSid || '';
@@ -1721,9 +1722,21 @@ const handleTwimlRiya = (req, res) => {
   }
   session.preferredLang = 'en';
   session.lastAssistantText = INITIAL_GREETING;
-  logTwimlTurn({ callSid: callSid || 'twiml_init', speech: '[TWIML_INIT]', confidence: null, lang: 'en-IN', gatherLang: 'multi', reply: INITIAL_GREETING });
+
+  const useRelay = (req.query && req.query.engine === 'relay') || process.env.ENABLE_CONVERSATION_RELAY === 'true';
+  logTwimlTurn({ callSid: callSid || 'twiml_init', speech: useRelay ? '[TWIML_INIT_RELAY]' : '[TWIML_INIT_GATHER]', confidence: null, lang: 'en-IN', gatherLang: useRelay ? 'multi' : 'en-IN', reply: INITIAL_GREETING });
 
   res.type('text/xml');
+  if (!useRelay) {
+    return res.send(buildGatherTwiml({
+      sayText: INITIAL_GREETING,
+      voice: VOICE_CONFIG.en.voice,
+      sayLang: VOICE_CONFIG.en.lang,
+      gatherLang: VOICE_CONFIG.en.gatherLang,
+      nextSilence: 1
+    }));
+  }
+
   res.send(`<?xml version="1.0" encoding="UTF-8"?>
 <Response>
   <Connect action="${RIYA_CONNECT_FALLBACK_URL}">
