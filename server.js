@@ -515,6 +515,7 @@ function getCallSession(callSid) {
     session = {
       history: [{ role: 'assistant', content: INITIAL_GREETING }],
       preferredLang: 'en',
+      activeTtsLang: 'en',
       lastAssistantText: INITIAL_GREETING,
       updatedAt: Date.now()
     };
@@ -737,13 +738,14 @@ async function streamLLMToRelay(ws, cleanSpeech, session, abortSignal) {
                 if (VOICE_CONFIG[code]) resolvedCode = code;
                 const firstClean = fullRaw.slice(tagMatch[0].length).replace(/[*#_`]/g, '').trimStart();
                 headerResolved = true;
-                if (resolvedCode !== session.preferredLang && ws.readyState === 1) {
+                if (resolvedCode !== (session.activeTtsLang || 'en') && ws.readyState === 1) {
                   const targetCfg = VOICE_CONFIG[resolvedCode] || VOICE_CONFIG.en;
                   ws.send(JSON.stringify({
                     type: 'language',
                     ttsLanguage: targetCfg.lang,
                     transcriptionLanguage: 'multi'
                   }));
+                  session.activeTtsLang = resolvedCode;
                 }
                 if (firstClean && ws.readyState === 1) {
                   ws.send(JSON.stringify({ type: 'text', token: firstClean, last: false }));
@@ -773,6 +775,15 @@ async function streamLLMToRelay(ws, cleanSpeech, session, abortSignal) {
         const cleaned = buildVoiceResponseObj(fullRaw, preferredLang);
         if (cleaned) {
           resolvedCode = cleaned.langCode;
+          if (resolvedCode !== (session.activeTtsLang || 'en')) {
+            const targetCfg = VOICE_CONFIG[resolvedCode] || VOICE_CONFIG.en;
+            ws.send(JSON.stringify({
+              type: 'language',
+              ttsLanguage: targetCfg.lang,
+              transcriptionLanguage: 'multi'
+            }));
+            session.activeTtsLang = resolvedCode;
+          }
           ws.send(JSON.stringify({ type: 'text', token: cleaned.text, last: false }));
           sentAnyToken = true;
         }
@@ -2024,6 +2035,11 @@ relayWss.on('connection', (ws) => {
       const prep = preprocessVoiceInput(rawSpeech, null, session);
       if (prep.directResponse) {
         const r = prep.directResponse;
+        const rCode = r.langCode || session.preferredLang || 'en';
+        if (rCode !== (session.activeTtsLang || 'en')) {
+          ws.send(JSON.stringify({ type: 'language', ttsLanguage: r.lang, transcriptionLanguage: 'multi' }));
+          session.activeTtsLang = rCode;
+        }
         ws.send(JSON.stringify({ type: 'text', token: r.text, last: true }));
         logTwimlTurn({ callSid, speech: rawSpeech, confidence: 'relay', lang: r.lang, gatherLang: 'multi', reply: r.text });
         return;
@@ -2039,8 +2055,9 @@ relayWss.on('connection', (ws) => {
         resObj = await queryLLM(cleanSpeech, session) || generateRiyaAnswer(cleanSpeech, session.preferredLang);
         if (resObj.langCode && VOICE_CONFIG[resObj.langCode]) {
           const targetCfg = VOICE_CONFIG[resObj.langCode];
-          if (resObj.langCode !== session.preferredLang) {
+          if (resObj.langCode !== (session.activeTtsLang || 'en')) {
             ws.send(JSON.stringify({ type: 'language', ttsLanguage: targetCfg.lang, transcriptionLanguage: 'multi' }));
+            session.activeTtsLang = resObj.langCode;
           }
         }
         ws.send(JSON.stringify({ type: 'text', token: resObj.text, last: true }));
