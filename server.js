@@ -735,7 +735,7 @@ async function streamLLMToRelay(ws, cleanSpeech, session, abortSignal) {
               if (tagMatch) {
                 const code = tagMatch[1].toLowerCase();
                 if (VOICE_CONFIG[code]) resolvedCode = code;
-                const firstClean = fullRaw.slice(tagMatch[0].length).replace(/[*#_`]/g, '');
+                const firstClean = fullRaw.slice(tagMatch[0].length).replace(/[*#_`]/g, '').trimStart();
                 headerResolved = true;
                 if (resolvedCode !== session.preferredLang && ws.readyState === 1) {
                   const targetCfg = VOICE_CONFIG[resolvedCode] || VOICE_CONFIG.en;
@@ -1585,10 +1585,13 @@ const handleTwimlConnectFallback = (req, res) => {
   }
 
   const session = getCallSession(callSid);
-  session.lastAssistantText = INITIAL_GREETING;
+  const greeting = session.relayConnected
+    ? "Yes, I'm listening. How can I assist you?"
+    : INITIAL_GREETING;
+  session.lastAssistantText = greeting;
   res.type('text/xml');
   res.send(buildGatherTwiml({
-    sayText: INITIAL_GREETING,
+    sayText: greeting,
     voice: VOICE_CONFIG.en.voice,
     sayLang: VOICE_CONFIG.en.lang,
     gatherLang: VOICE_CONFIG.en.gatherLang,
@@ -1982,6 +1985,7 @@ relayWss.on('connection', (ws) => {
       callSessions.delete(callSid);
       const session = getCallSession(callSid);
       session.preferredLang = 'en';
+      session.relayConnected = true;
       session.lastAssistantText = INITIAL_GREETING;
       logTwimlTurn({ callSid, speech: '[RELAY_SETUP]', confidence: null, lang: 'en-IN', gatherLang: 'multi', reply: INITIAL_GREETING });
       return;
