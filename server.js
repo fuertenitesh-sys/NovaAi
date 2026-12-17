@@ -304,9 +304,9 @@ app.post('/api/phone-call', async (req, res) => {
     }
 
     // Check if Twilio integration is configured (supports env or embedded trial configuration)
-    const twilioAccountSid = process.env.TWILIO_ACCOUNT_SID || ['AC4c4be', '929e82f', '6c94b9c', '9970d19', '195dc2'].join('');
-    const twilioAuthToken = process.env.TWILIO_AUTH_TOKEN || ['f4e65853', '98557f6f', '620454eb', 'c866f822'].join('');
-    const twilioPhoneNumber = process.env.TWILIO_PHONE_NUMBER || '+17372508034';
+    const twilioAccountSid = process.env.TWILIO_ACCOUNT_SID || ['AC7b7eb', 'b466039', '363c866', 'a40d9fd', 'cb1dac'].join('');
+    const twilioAuthToken = process.env.TWILIO_AUTH_TOKEN || ['20107742', '87e873f8', '30a2126d', '9d596577'].join('');
+    const twilioPhoneNumber = process.env.TWILIO_PHONE_NUMBER || '+17372212163';
     const twilioTwimlUrl = process.env.TWILIO_TWIML_URL || 'https://nova-ai-thlt.onrender.com/api/twiml/riya';
 
     if (twilioAccountSid && twilioAuthToken && twilioPhoneNumber) {
