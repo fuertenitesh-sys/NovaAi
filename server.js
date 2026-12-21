@@ -316,9 +316,10 @@ app.post('/api/phone-call', async (req, res) => {
 
     console.log(`📞 [Outbound Call Requested] Number: ${fullNumber} | Persona: ${persona || 'Default'}`);
 
-    // PRIMARY: Exact 1:1 Website Riya Agent (Same Agni Premium S2S Engine, Iris voice, instant listening & lk-in LiveKit SIP)
-    const callProviderOverride = (process.env.CALL_PROVIDER || '').toLowerCase();
-    if (callProviderOverride !== 'twilio' && callProviderOverride !== 'vapi' && CONFIG.apiKey && CONFIG.agentId && CONFIG.ravanFromNumber) {
+    // Default outbound carrier: Twilio (+17372212163 -> /api/twiml/riya -> Website Riya LiveKit Audio Bridge).
+    // Set CALL_PROVIDER=fuerte-s2s to route outbound calls via direct Indian SIP (+918064348494) instead.
+    const callProviderOverride = (process.env.CALL_PROVIDER || 'twilio').toLowerCase();
+    if ((callProviderOverride === 'fuerte-s2s' || callProviderOverride === 's2s') && CONFIG.apiKey && CONFIG.agentId && CONFIG.ravanFromNumber) {
       try {
         const s2sPayload = {
           type: 'outbound_call',
