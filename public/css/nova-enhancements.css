@@ -2445,14 +2445,42 @@ img, video, canvas, svg {
   }
   .menu-toggle {
     display: flex !important;
+    flex-direction: column !important;
     align-items: center !important;
     justify-content: center !important;
+    gap: 5px !important;
     visibility: visible !important;
     opacity: 1 !important;
     margin-left: auto !important;
     width: 40px !important;
     height: 40px !important;
     flex-shrink: 0 !important;
+    background: transparent !important;
+    border: 1px solid #d9d4cc !important;
+    border-radius: 8px !important;
+    cursor: pointer !important;
+  }
+  .menu-toggle span {
+    display: block !important;
+    width: 18px !important;
+    height: 2px !important;
+    background: #1b1c1e !important;
+    border-radius: 2px !important;
+  }
+  .mobile-menu:not([hidden]) {
+    position: fixed !important;
+    top: 76px !important;
+    left: 0 !important;
+    right: 0 !important;
+    bottom: 0 !important;
+    width: 100vw !important;
+    background: #fbfaf8 !important;
+    z-index: 9999 !important;
+    display: flex !important;
+    flex-direction: column !important;
+    padding: 24px !important;
+    gap: 16px !important;
+    overflow-y: auto !important;
   }
 }
 
