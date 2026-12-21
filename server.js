@@ -22,6 +22,8 @@ const mongoose = require('mongoose');
 const { WebSocketServer } = require('ws');
 
 const Lead = require('./models/Lead');
+const CallLog = require('./models/CallLog');
+const { attachTwilioLivekitBridge } = require('./lib/twilioLivekitBridge');
 
 const app = express();
 const PORT = process.env.PORT || 5500;
@@ -42,6 +44,57 @@ const FUERTE_ABOUT_SUMMARY = 'Fuerte Developers Pvt. Ltd. (fuertedevelopers.com)
 
 // In-memory lead store fallback when MongoDB URI is not configured
 const leadsMemoryStore = [];
+const callLogsMemoryStore = [];
+
+function recordCallStart(entry) {
+  const doc = {
+    callId: entry.callId || `call_${Date.now()}`,
+    sessionId: entry.sessionId || '',
+    roomId: entry.roomId || '',
+    fromNumber: entry.fromNumber || '',
+    toNumber: entry.toNumber || '',
+    callerNumber: entry.callerNumber || (entry.direction === 'inbound' ? entry.fromNumber : entry.toNumber) || '',
+    direction: entry.direction || 'unknown',
+    provider: entry.provider || 'unknown',
+    status: entry.status || 'in_progress',
+    durationSec: Number(entry.durationSec) || 0,
+    disconnectReason: entry.disconnectReason || '',
+    recordingUrl: entry.recordingUrl || '',
+    transcriptPreview: entry.transcriptPreview || '',
+    errorMessage: entry.errorMessage || '',
+    startedAt: entry.startedAt || new Date(),
+    endedAt: entry.endedAt || null
+  };
+  const existingIdx = callLogsMemoryStore.findIndex(c => c.callId === doc.callId);
+  if (existingIdx >= 0) {
+    callLogsMemoryStore[existingIdx] = { ...callLogsMemoryStore[existingIdx], ...doc };
+  } else {
+    callLogsMemoryStore.unshift(doc);
+    if (callLogsMemoryStore.length > 500) callLogsMemoryStore.length = 500;
+  }
+  if (mongoose.connection.readyState === 1) {
+    CallLog.findOneAndUpdate({ callId: doc.callId }, doc, { upsert: true, new: true }).catch(() => {});
+  }
+}
+
+function updateCallLog(callId, patch) {
+  if (!callId || !patch) return;
+  const idx = callLogsMemoryStore.findIndex(c => c.callId === callId);
+  if (idx >= 0) {
+    const cleanPatch = { ...patch };
+    if (cleanPatch.status === 'completed' || cleanPatch.status === 'failed' || cleanPatch.status === 'canceled') {
+      cleanPatch.endedAt = cleanPatch.endedAt || new Date();
+    }
+    callLogsMemoryStore[idx] = { ...callLogsMemoryStore[idx], ...cleanPatch };
+  }
+  if (mongoose.connection.readyState === 1) {
+    const dbPatch = { ...patch };
+    if (dbPatch.status === 'completed' || dbPatch.status === 'failed' || dbPatch.status === 'canceled') {
+      dbPatch.endedAt = dbPatch.endedAt || new Date();
+    }
+    CallLog.findOneAndUpdate({ callId }, { $set: dbPatch }).catch(() => {});
+  }
+}
 
 // 1. Connect MongoDB if URI provided
 if (CONFIG.mongoUri) {
@@ -175,6 +228,21 @@ app.get('/api/leads', async (req, res) => {
 });
 
 /**
+ * Admin: Get All Inbound & Outbound Call Logs (Number, Time, Duration, Status, Recording)
+ */
+app.get('/api/call-logs', async (req, res) => {
+  try {
+    if (mongoose.connection.readyState === 1) {
+      const logs = await CallLog.find().sort({ startedAt: -1 }).limit(200).lean();
+      return res.json({ ok: true, count: logs.length, logs });
+    }
+    res.json({ ok: true, count: callLogsMemoryStore.length, logs: callLogsMemoryStore });
+  } catch (err) {
+    res.status(500).json({ ok: false, error: err.message });
+  }
+});
+
+/**
  * Direct Outbound Phone Call API (PSTN Telephony Gateway)
  * Places an automated cellular/phone call to the user-supplied mobile number.
  * Supports: Vapi.ai, Twilio, and Smart Interactive Simulation Mode.
@@ -285,6 +353,19 @@ app.post('/api/phone-call', async (req, res) => {
         try { s2sData = JSON.parse(s2sText); } catch {}
 
         if (s2sRes.ok && s2sData.success && s2sData.data && s2sData.data.session_id) {
+          recordCallStart({
+            callId: s2sData.data.session_id,
+            sessionId: s2sData.data.session_id,
+            roomId: s2sData.data.room_id || '',
+            fromNumber: CONFIG.ravanFromNumber,
+            toNumber: fullNumber,
+            callerNumber: fullNumber,
+            direction: 'outbound',
+            provider: 'fuerte-s2s',
+            status: 'calling',
+            recordingUrl: `https://${CONFIG.apiHost}/api/v1/calling/sessions/${s2sData.data.session_id}/recording`,
+            startedAt: new Date()
+          });
           return res.json({
             ok: true,
             success: true,
@@ -407,6 +488,16 @@ app.post('/api/phone-call', async (req, res) => {
           const s = getCallSession(result.parsed.sid);
           s.callerPhone = fullNumber;
           s.callerName = callRecord.name;
+          recordCallStart({
+            callId: result.parsed.sid,
+            fromNumber: twilioPhoneNumber,
+            toNumber: fullNumber,
+            callerNumber: fullNumber,
+            direction: 'outbound',
+            provider: 'twilio-livekit-riya',
+            status: result.parsed.status || 'queued',
+            startedAt: new Date()
+          });
           return res.json({
             ok: true,
             success: true,
@@ -496,6 +587,13 @@ app.get('/api/call-status/:callId', async (req, res) => {
         if (!durationSec && d.startedAt && d.endedAt) {
           durationSec = Math.max(0, Math.round((new Date(d.endedAt) - new Date(d.startedAt)) / 1000));
         }
+        updateCallLog(d.id, {
+          status: d.status || 'in_progress',
+          durationSec,
+          disconnectReason: d.disconnectReason || '',
+          recordingUrl: d.recordingUrl || '',
+          errorMessage: d.errorMessage || ''
+        });
         return res.json({
           ok: true,
           provider: 'fuerte-s2s',
@@ -1800,28 +1898,42 @@ function buildGatherTwiml({ sayText, voice, sayLang, gatherLang, nextSilence }) 
 }
 
 /**
- * Primary TwiML Webhook for Twilio Voice Calls:
- * Defaults to universal Fast <Gather> (works on all Twilio Trial/Free-Unit & Paid accounts
- * without dropping if Predictive/Generative AI terms aren't enabled yet).
- * Set ENABLE_CONVERSATION_RELAY=true (or ?engine=relay) to route via <ConversationRelay> WebSocket.
+ * Primary TwiML Webhook for Twilio Voice Calls (Inbound & Outbound):
+ * Defaults to Twilio Media Stream <-> Website Riya LiveKit Audio Bridge so callers on Twilio
+ * hear the exact same Iris voice, Agni Premium S2S listening, VAD, and barge-in as the website.
+ * Optional modes: ?engine=gather (classic <Gather>) or ?engine=relay (<ConversationRelay>).
  */
+const RIYA_MEDIA_STREAM_WSS_URL = process.env.RIYA_MEDIA_STREAM_WSS_URL || 'wss://nova-ai-thlt.onrender.com/api/twiml/media-stream';
+
 const handleTwimlRiya = (req, res) => {
   const callSid = (req.body && req.body.CallSid) || req.query.CallSid || '';
+  const fromNum = (req.body && req.body.From) || req.query.From || '';
+  const toNum = (req.body && req.body.To) || req.query.To || '';
+  const rawDir = String((req.body && req.body.Direction) || req.query.Direction || 'inbound').toLowerCase();
+  const direction = rawDir.includes('outbound') ? 'outbound' : 'inbound';
+
   const prev = callSid ? callSessions.get(callSid) : null;
   if (callSid) callSessions.delete(callSid);
   const session = getCallSession(callSid);
   if (prev) {
-    session.callerPhone = prev.callerPhone || '';
+    session.callerPhone = prev.callerPhone || fromNum || '';
     session.callerName = prev.callerName || '';
+  } else {
+    session.callerPhone = direction === 'inbound' ? fromNum : toNum;
   }
   session.preferredLang = 'en';
   session.lastAssistantText = INITIAL_GREETING;
 
-  const useRelay = (req.query && req.query.engine === 'relay') || process.env.ENABLE_CONVERSATION_RELAY === 'true';
-  logTwimlTurn({ callSid: callSid || 'twiml_init', speech: useRelay ? '[TWIML_INIT_RELAY]' : '[TWIML_INIT_GATHER]', confidence: null, lang: 'en-IN', gatherLang: useRelay ? 'multi' : 'en-IN', reply: INITIAL_GREETING });
+  const qEngine = String((req.query && req.query.engine) || '').toLowerCase();
+  const envEngine = String(process.env.TWILIO_ENGINE || '').toLowerCase();
+  const useRelay = qEngine === 'relay' || process.env.ENABLE_CONVERSATION_RELAY === 'true';
+  const useGather = qEngine === 'gather' || envEngine === 'gather';
+
+  const modeLabel = useRelay ? 'RELAY' : useGather ? 'GATHER' : 'LIVEKIT_STREAM';
+  logTwimlTurn({ callSid: callSid || 'twiml_init', speech: `[TWIML_INIT_${modeLabel}]`, confidence: direction, lang: 'en-IN', gatherLang: useRelay ? 'multi' : 'en-IN', reply: `From=${fromNum} To=${toNum}` });
 
   res.type('text/xml');
-  if (!useRelay) {
+  if (useGather) {
     return res.send(buildGatherTwiml({
       sayText: INITIAL_GREETING,
       voice: VOICE_CONFIG.en.voice,
@@ -1831,7 +1943,8 @@ const handleTwimlRiya = (req, res) => {
     }));
   }
 
-  res.send(`<?xml version="1.0" encoding="UTF-8"?>
+  if (useRelay) {
+    return res.send(`<?xml version="1.0" encoding="UTF-8"?>
 <Response>
   <Connect action="${RIYA_CONNECT_FALLBACK_URL}">
     <ConversationRelay
@@ -1849,6 +1962,30 @@ const handleTwimlRiya = (req, res) => {
       <Language code="en-IN" ttsProvider="ElevenLabs" voice="mCQMfsqGDT6IDkEKR20a" transcriptionProvider="Deepgram" />
       <Language code="hi-IN" ttsProvider="ElevenLabs" voice="IvLWq57RKibBrqZGpQrC" transcriptionProvider="Deepgram" />
     </ConversationRelay>
+  </Connect>
+</Response>`);
+  }
+
+  // Default: Bidirectional Media Stream -> LiveKit Website Riya Audio Bridge
+  recordCallStart({
+    callId: callSid || `tw_${Date.now()}`,
+    fromNumber: fromNum,
+    toNumber: toNum,
+    callerNumber: direction === 'inbound' ? fromNum : toNum,
+    direction,
+    provider: 'twilio-livekit-riya',
+    status: 'in_progress',
+    startedAt: new Date()
+  });
+
+  return res.send(`<?xml version="1.0" encoding="UTF-8"?>
+<Response>
+  <Connect action="${RIYA_CONNECT_FALLBACK_URL}">
+    <Stream url="${RIYA_MEDIA_STREAM_WSS_URL}">
+      <Parameter name="from" value="${escapeXml(fromNum)}" />
+      <Parameter name="to" value="${escapeXml(toNum)}" />
+      <Parameter name="direction" value="${escapeXml(direction)}" />
+    </Stream>
   </Connect>
 </Response>`);
 };
@@ -2272,6 +2409,7 @@ app.get(['/architecture', '/architecture.html'], servePage('architecture.html'))
 app.get(['/roi', '/roi.html'], servePage('roi.html'));
 app.get(['/team', '/team.html'], servePage('team.html'));
 app.get(['/privacy', '/privacy.html'], servePage('privacy.html'));
+app.get(['/call-logs', '/call-logs.html', '/logs'], servePage('call-logs.html'));
 
 // Fallback 404 handler
 app.use((req, res) => {
@@ -2297,7 +2435,45 @@ const server = app.listen(PORT, () => {
   console.log(`======================================================\n`);
 });
 
-const relayWss = new WebSocketServer({ server, path: '/api/twiml/relay' });
+const relayWss = new WebSocketServer({ noServer: true });
+const mediaStreamWss = new WebSocketServer({ noServer: true });
+
+server.on('upgrade', (request, socket, head) => {
+  try {
+    const pathname = new URL(request.url || '/', `http://${request.headers.host || 'localhost'}`).pathname;
+    if (pathname === '/api/twiml/media-stream') {
+      mediaStreamWss.handleUpgrade(request, socket, head, (ws) => {
+        mediaStreamWss.emit('connection', ws, request);
+      });
+    } else if (pathname === '/api/twiml/relay') {
+      relayWss.handleUpgrade(request, socket, head, (ws) => {
+        relayWss.emit('connection', ws, request);
+      });
+    } else {
+      socket.destroy();
+    }
+  } catch {
+    socket.destroy();
+  }
+});
+
+mediaStreamWss.on('connection', (ws) => {
+  attachTwilioLivekitBridge(ws, {
+    config: CONFIG,
+    aboutSummary: FUERTE_ABOUT_SUMMARY,
+    onCallStart: (entry) => {
+      recordCallStart(entry);
+      logTwimlTurn({ callSid: entry.callId, speech: '[LIVEKIT_STREAM_START]', confidence: entry.direction, lang: 'en-IN', gatherLang: 'livekit', reply: `From=${entry.fromNumber} To=${entry.toNumber}` });
+    },
+    onCallUpdate: (callId, patch) => {
+      updateCallLog(callId, patch);
+    },
+    onCallEnd: (callId, summary) => {
+      updateCallLog(callId, summary);
+      logTwimlTurn({ callSid: callId, speech: `[LIVEKIT_STREAM_END:${summary.disconnectReason}]`, confidence: `${summary.durationSec}s`, lang: 'en-IN', gatherLang: 'livekit', reply: summary.errorMessage || `Session=${summary.sessionId}` });
+    }
+  });
+});
 
 relayWss.on('connection', (ws) => {
   let callSid = '';

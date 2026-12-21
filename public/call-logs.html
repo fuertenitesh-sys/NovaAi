@@ -1,0 +1,213 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Call Logs Dashboard — Riya Voice AI | Fuerte Developers</title>
+  <style>
+    :root {
+      --bg: #0f172a;
+      --card: #1e293b;
+      --border: #334155;
+      --text: #f8fafc;
+      --muted: #94a3b8;
+      --accent: #3b82f6;
+      --green: #22c55e;
+      --amber: #f59e0b;
+      --red: #ef4444;
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      padding: 24px;
+      line-height: 1.5;
+    }
+    .container { max-width: 1200px; margin: 0 auto; }
+    header {
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: space-between;
+      align-items: center;
+      gap: 12px;
+      margin-bottom: 24px;
+    }
+    h1 { font-size: 22px; font-weight: 700; }
+    .sub { color: var(--muted); font-size: 13px; margin-top: 2px; }
+    .controls { display: flex; gap: 8px; flex-wrap: wrap; }
+    input, button {
+      background: var(--card);
+      color: var(--text);
+      border: 1px solid var(--border);
+      padding: 8px 12px;
+      border-radius: 8px;
+      font-size: 13px;
+    }
+    button { cursor: pointer; background: var(--accent); border-color: var(--accent); font-weight: 600; }
+    button:hover { opacity: 0.9; }
+    .stats {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+      gap: 12px;
+      margin-bottom: 20px;
+    }
+    .stat {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 14px 16px;
+    }
+    .stat-label { color: var(--muted); font-size: 12px; }
+    .stat-val { font-size: 24px; font-weight: 700; margin-top: 4px; }
+    .table-wrap {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      overflow-x: auto;
+    }
+    table { width: 100%; border-collapse: collapse; min-width: 820px; }
+    th, td {
+      text-align: left;
+      padding: 12px 14px;
+      border-bottom: 1px solid var(--border);
+      font-size: 13px;
+    }
+    th {
+      color: var(--muted);
+      font-weight: 600;
+      font-size: 12px;
+      text-transform: uppercase;
+      letter-spacing: 0.04em;
+    }
+    tr:last-child td { border-bottom: none; }
+    .badge {
+      display: inline-block;
+      padding: 3px 8px;
+      border-radius: 999px;
+      font-size: 11px;
+      font-weight: 600;
+      text-transform: uppercase;
+    }
+    .b-green { background: rgba(34,197,94,0.15); color: var(--green); }
+    .b-amber { background: rgba(245,158,11,0.15); color: var(--amber); }
+    .b-red { background: rgba(239,68,68,0.15); color: var(--red); }
+    .b-blue { background: rgba(59,130,246,0.15); color: #60a5fa; }
+    a.rec { color: #60a5fa; text-decoration: none; font-weight: 600; }
+    a.rec:hover { text-decoration: underline; }
+    .empty { padding: 36px; text-align: center; color: var(--muted); }
+    .mono { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12px; }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <header>
+      <div>
+        <h1>Riya Voice AI — Live Call Logs</h1>
+        <div class="sub">Fuerte Developers · Inbound &amp; Outbound Calls (Twilio LiveKit Bridge + S2S Direct) · Auto-refreshes every 10s</div>
+      </div>
+      <div class="controls">
+        <input id="search" type="text" placeholder="Search phone number or ID..." />
+        <button id="refreshBtn" type="button">Refresh</button>
+      </div>
+    </header>
+
+    <div class="stats">
+      <div class="stat"><div class="stat-label">Total Calls</div><div class="stat-val" id="sTotal">0</div></div>
+      <div class="stat"><div class="stat-label">Active / Live</div><div class="stat-val" id="sLive">0</div></div>
+      <div class="stat"><div class="stat-label">Completed</div><div class="stat-val" id="sDone">0</div></div>
+      <div class="stat"><div class="stat-label">Avg Duration</div><div class="stat-val" id="sAvg">0s</div></div>
+    </div>
+
+    <div class="table-wrap">
+      <table>
+        <thead>
+          <tr>
+            <th>Time (IST)</th>
+            <th>Phone Number</th>
+            <th>Direction</th>
+            <th>Engine</th>
+            <th>Duration</th>
+            <th>Status</th>
+            <th>Call ID / Recording</th>
+          </tr>
+        </thead>
+        <tbody id="tbody">
+          <tr><td colspan="7" class="empty">Loading call logs...</td></tr>
+        </tbody>
+      </table>
+    </div>
+  </div>
+
+  <script>
+    let allLogs = [];
+
+    function esc(s) {
+      return String(s || '').replace(/[&<>"']/g, c => ({ '&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;' }[c]));
+    }
+
+    function fmtIST(iso) {
+      if (!iso) return '—';
+      try {
+        return new Date(iso).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata', day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: true });
+      } catch { return iso; }
+    }
+
+    function render() {
+      const q = document.getElementById('search').value.trim().toLowerCase();
+      const filtered = q
+        ? allLogs.filter(l => [l.callerNumber, l.fromNumber, l.toNumber, l.callId, l.sessionId, l.provider].join(' ').toLowerCase().includes(q))
+        : allLogs;
+
+      const done = allLogs.filter(l => l.status === 'completed');
+      const live = allLogs.filter(l => l.status === 'in_progress' || l.status === 'calling' || l.status === 'queued' || l.status === 'ringing');
+      const avg = done.length ? Math.round(done.reduce((a, b) => a + (Number(b.durationSec) || 0), 0) / done.length) : 0;
+
+      document.getElementById('sTotal').textContent = allLogs.length;
+      document.getElementById('sLive').textContent = live.length;
+      document.getElementById('sDone').textContent = done.length;
+      document.getElementById('sAvg').textContent = avg + 's';
+
+      const tbody = document.getElementById('tbody');
+      if (!filtered.length) {
+        tbody.innerHTML = '<tr><td colspan="7" class="empty">No calls logged yet. Place or receive a call to see it here immediately.</td></tr>';
+        return;
+      }
+
+      tbody.innerHTML = filtered.map(l => {
+        const phone = l.callerNumber || (l.direction === 'inbound' ? l.fromNumber : l.toNumber) || 'Unknown';
+        const st = String(l.status || '').toLowerCase();
+        const badgeCls = st === 'completed' ? 'b-green' : (st === 'failed' || st === 'busy' || st === 'no-answer' || st === 'canceled') ? 'b-red' : 'b-amber';
+        const dirBadge = l.direction === 'inbound' ? 'b-blue' : 'b-amber';
+        const rec = l.recordingUrl ? `<br><a class="rec" href="${esc(l.recordingUrl)}" target="_blank" rel="noopener">Play Recording</a>` : '';
+        const err = l.errorMessage ? `<br><span style="color:#fca5a5;font-size:11px;">${esc(l.errorMessage)}</span>` : '';
+        return `<tr>
+          <td>${esc(fmtIST(l.startedAt))}</td>
+          <td class="mono"><strong>${esc(phone)}</strong><br><span style="color:#94a3b8;font-size:11px;">From: ${esc(l.fromNumber || '—')} → To: ${esc(l.toNumber || '—')}</span></td>
+          <td><span class="badge ${dirBadge}">${esc(l.direction || 'unknown')}</span></td>
+          <td>${esc(l.provider || '—')}</td>
+          <td>${Number(l.durationSec) || 0}s</td>
+          <td><span class="badge ${badgeCls}">${esc(l.status || 'unknown')}</span>${err}</td>
+          <td class="mono">${esc((l.callId || '').slice(0, 22))}${rec}</td>
+        </tr>`;
+      }).join('');
+    }
+
+    async function load() {
+      try {
+        const r = await fetch('/api/call-logs');
+        const j = await r.json();
+        allLogs = j.logs || [];
+        render();
+      } catch (e) {
+        console.error(e);
+      }
+    }
+
+    document.getElementById('search').addEventListener('input', render);
+    document.getElementById('refreshBtn').addEventListener('click', load);
+    load();
+    setInterval(load, 10000);
+  </script>
+</body>
+</html>
