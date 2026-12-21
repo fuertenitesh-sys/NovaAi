@@ -2445,6 +2445,14 @@ img, video, canvas, svg {
   }
   .menu-toggle {
     display: flex !important;
+    align-items: center !important;
+    justify-content: center !important;
+    visibility: visible !important;
+    opacity: 1 !important;
+    margin-left: auto !important;
+    width: 40px !important;
+    height: 40px !important;
+    flex-shrink: 0 !important;
   }
 }
 

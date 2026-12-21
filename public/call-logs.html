@@ -44,6 +44,19 @@
       border-radius: 8px;
       font-size: 13px;
     }
+    input#search { min-width: 260px; }
+    a.home-link {
+      color: #93c5fd;
+      text-decoration: none;
+      font-size: 13px;
+      font-weight: 600;
+      padding: 8px 12px;
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      background: var(--card);
+      white-space: nowrap;
+    }
+    a.home-link:hover { border-color: var(--accent); }
     button { cursor: pointer; background: var(--accent); border-color: var(--accent); font-weight: 600; }
     button:hover { opacity: 0.9; }
     .stats {
@@ -103,10 +116,11 @@
   <div class="container">
     <header>
       <div>
-        <h1>Riya Voice AI — Live Call Logs</h1>
-        <div class="sub">Fuerte Developers · Inbound &amp; Outbound Calls (Twilio LiveKit Bridge + S2S Direct) · Auto-refreshes every 10s</div>
+        <h1>Nova.ai — Live Voice Call Logs</h1>
+        <div class="sub">Fuerte Developers · Inbound &amp; Outbound Calls (S2S Direct + Twilio Bridge) · Auto-refreshes every 10s</div>
       </div>
       <div class="controls">
+        <a class="home-link" href="/">← Back to Home</a>
         <input id="search" type="text" placeholder="Search phone number or ID..." />
         <button id="refreshBtn" type="button">Refresh</button>
       </div>

@@ -47,6 +47,10 @@ const leadsMemoryStore = [];
 const callLogsMemoryStore = [];
 
 function recordCallStart(entry) {
+  // Ignore synthetic QA probe CallSids so /call-logs stays clean for reviewers & operators
+  if (entry && /^CA_(init|lk_probe|gather_probe|ddd_probe|222e_probe|77fc_probe|xml_check)/i.test(String(entry.callId || ''))) {
+    return;
+  }
   const doc = {
     callId: entry.callId || `call_${Date.now()}`,
     sessionId: entry.sessionId || '',
@@ -105,7 +109,14 @@ if (CONFIG.mongoUri) {
   console.log('📦 [MongoDB] Running with in-memory lead store. (Set MONGODB_URI in .env to connect to Atlas)');
 }
 
-// 2. Middleware
+// 2. Middleware & Baseline Security Headers
+app.disable('x-powered-by');
+app.use((req, res, next) => {
+  res.setHeader('X-Content-Type-Options', 'nosniff');
+  res.setHeader('X-Frame-Options', 'SAMEORIGIN');
+  res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
+  next();
+});
 app.use(cors({
   origin: '*',
   methods: ['GET', 'POST', 'OPTIONS', 'PATCH'],

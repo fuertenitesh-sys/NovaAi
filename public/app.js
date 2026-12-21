@@ -17,7 +17,7 @@ function closeMenu(){$('.mobile-menu').hidden=true;$('.menu-toggle').setAttribut
 $('.menu-toggle').addEventListener('click',()=>{const open=$('.menu-toggle').getAttribute('aria-expanded')==='true';$('.mobile-menu').hidden=open;$('.menu-toggle').setAttribute('aria-expanded',!open);$('.menu-toggle').setAttribute('aria-label',open?'Open menu':'Close menu')});
 $$('.mobile-menu a').forEach(a=>a.addEventListener('click',closeMenu));
 $$('.brand').forEach(a=>a.addEventListener('click',e=>{e.preventDefault();const url=new URL(location.href);url.hash='';history.replaceState(null,'',url);window.scrollTo({top:0,behavior:reduced.matches?'instant':'smooth'})}));
-$$('[data-open]:not([data-open=brief])').forEach(b=>b.addEventListener('click',()=>{$$('dialog[open]').forEach(d=>d.close());closeMenu();$('#'+b.dataset.open+'-dialog').showModal()}));
+$$('[data-open]:not([data-open=brief]):not([data-open=phone-call])').forEach(b=>b.addEventListener('click',()=>{const target=$('#'+b.dataset.open+'-dialog');if(!target||typeof target.showModal!=='function')return;$$('dialog[open]').forEach(d=>d.close());closeMenu();target.showModal()}));
 $$('.dialog-close').forEach(b=>b.addEventListener('click',()=>b.closest('dialog').close()));
 $$('dialog').forEach(d=>d.addEventListener('click',e=>{if(e.target===d){const r=d.getBoundingClientRect();if(e.clientX<r.left||e.clientX>r.right||e.clientY<r.top||e.clientY>r.bottom)d.close()}}));
 const revealObserver=new IntersectionObserver(entries=>entries.forEach(e=>{if(e.isIntersecting){e.target.classList.add('in-view');revealObserver.unobserve(e.target)}}),{threshold:.12});$$('.work-intro,.work-layout,.approach-main,.principles').forEach(el=>{el.classList.add('reveal');revealObserver.observe(el)});
