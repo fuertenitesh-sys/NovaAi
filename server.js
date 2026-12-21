@@ -911,14 +911,19 @@ function preprocessVoiceInput(rawSpeech, confidence, session) {
   const isHindiSession = session && session.preferredLang === 'hi';
   const cfg = VOICE_CONFIG[session ? session.preferredLang : 'en'] || VOICE_CONFIG.en;
 
-  const isShortValid = /^(yes|yeah|yep|yup|no|nope|ok|okay|ha|haan|ji|nahi|hello|hi|hey|sure|please|thanks|thank you|bye|alvida|tata)$/i.test(speech);
+  // 0. Instant phonetic fixes for exact real-world Twilio STT mishearings (checked before confidence gate)
+  speech = speech
+    .replace(/\b(hu|hoo|who)\s+(r|are)\s+(u|you)\b/gi, 'who are you')
+    .replace(/^(your|you're)\s+providing$/i, 'what services are you providing');
+
+  const isShortValid = /^(yes|yeah|yep|yup|no|nope|ok|okay|ha|haan|ji|nahi|hello|hi|hey|sure|please|thanks|thank you|bye|alvida|tata|who are you)$/i.test(speech);
   const confNum = (confidence !== null && confidence !== undefined && confidence !== '') ? parseFloat(confidence) : null;
 
   const wordCount = speech.split(/\s+/).filter(Boolean).length;
-  const hasKnownIntentWord = /\b(fuerte|service|services|product|products|founder|office|seo|marketing|website|web|app|crm|billing|botlens|aapka|price|cost|contact|hindi|english|business|company|help)\b/i.test(speech);
+  const hasKnownIntentWord = /\b(fuerte|service|services|product|products|founder|office|seo|marketing|website|web|app|crm|billing|botlens|aapka|price|cost|contact|hindi|english|business|company|help|who are you|providing)\b/i.test(speech);
 
-  // 1. Low-confidence noise guard: only reject severe noise (< 0.22) unless caller spoke a recognizable 4+ word query
-  if (confNum !== null && !Number.isNaN(confNum) && confNum > 0 && confNum < 0.22 && !isShortValid && !(wordCount >= 4 && hasKnownIntentWord)) {
+  // 1. Low-confidence noise guard: only reject severe noise (< 0.22) unless caller spoke a recognizable phrase
+  if (confNum !== null && !Number.isNaN(confNum) && confNum > 0 && confNum < 0.22 && !isShortValid && !(wordCount >= 3 && hasKnownIntentWord)) {
     const clarifyText = isHindiSession
       ? 'माफ कीजिए, आपकी आवाज़ साफ नहीं आई। कृपया एक बार फिर से बोलिए?'
       : "Sorry, I didn't catch that clearly. Could you please repeat that?";
@@ -1928,10 +1933,24 @@ const handleTwimlRiya = (req, res) => {
   const qEngine = String((req.query && req.query.engine) || '').toLowerCase();
   const envEngine = String(process.env.TWILIO_ENGINE || '').toLowerCase();
   const useRelay = qEngine === 'relay' || process.env.ENABLE_CONVERSATION_RELAY === 'true';
-  const useGather = qEngine === 'gather' || envEngine === 'gather';
+  // Default to Trial-safe Fast <Gather> (Twilio Free Trial accounts hard-drop <Connect> in 2-6s).
+  // Set TWILIO_ENGINE=stream (or ?engine=stream) on Paid Twilio accounts for the LiveKit Website Riya bridge.
+  const useStream = !useRelay && (qEngine === 'stream' || envEngine === 'stream');
+  const useGather = !useRelay && !useStream;
 
-  const modeLabel = useRelay ? 'RELAY' : useGather ? 'GATHER' : 'LIVEKIT_STREAM';
+  const modeLabel = useRelay ? 'RELAY' : useStream ? 'LIVEKIT_STREAM' : 'GATHER';
   logTwimlTurn({ callSid: callSid || 'twiml_init', speech: `[TWIML_INIT_${modeLabel}]`, confidence: direction, lang: 'en-IN', gatherLang: useRelay ? 'multi' : 'en-IN', reply: `From=${fromNum} To=${toNum}` });
+
+  recordCallStart({
+    callId: callSid || `tw_${Date.now()}`,
+    fromNumber: fromNum,
+    toNumber: toNum,
+    callerNumber: direction === 'inbound' ? fromNum : toNum,
+    direction,
+    provider: useStream ? 'twilio-livekit-riya' : useRelay ? 'twilio-relay' : 'twilio-gather',
+    status: 'in_progress',
+    startedAt: new Date()
+  });
 
   res.type('text/xml');
   if (useGather) {
