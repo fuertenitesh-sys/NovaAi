@@ -232,11 +232,48 @@ app.get('/api/leads', async (req, res) => {
  */
 app.get('/api/call-logs', async (req, res) => {
   try {
-    if (mongoose.connection.readyState === 1) {
-      const logs = await CallLog.find().sort({ startedAt: -1 }).limit(200).lean();
-      return res.json({ ok: true, count: logs.length, logs });
+    const logs = mongoose.connection.readyState === 1
+      ? await CallLog.find().sort({ startedAt: -1 }).limit(200).lean()
+      : callLogsMemoryStore;
+
+    // Auto-refresh active fuerte-s2s sessions so /call-logs stays accurate even after tab closes
+    const activeS2s = logs
+      .filter(l => l.provider === 'fuerte-s2s' && ['calling', 'in_progress', 'queued', 'ringing'].includes(String(l.status || '').toLowerCase()) && l.callId)
+      .slice(0, 10);
+
+    if (activeS2s.length && CONFIG.apiKey) {
+      await Promise.all(activeS2s.map(async (entry) => {
+        const ctrl = new AbortController();
+        const t = setTimeout(() => ctrl.abort(), 2500);
+        try {
+          const r = await fetch(`https://${CONFIG.apiHost}/api/v1/calling/call-sessions/${encodeURIComponent(entry.callId)}`, {
+            headers: { 'X-Api-Key': CONFIG.apiKey },
+            signal: ctrl.signal
+          });
+          if (!r.ok) return;
+          const j = await r.json();
+          const d = j && j.data;
+          if (!d) return;
+          let dur = d.durationSec || 0;
+          if (!dur && d.startedAt && d.endedAt) {
+            dur = Math.max(0, Math.round((new Date(d.endedAt) - new Date(d.startedAt)) / 1000));
+          }
+          const patch = {
+            status: d.status || entry.status,
+            durationSec: dur,
+            disconnectReason: d.disconnectReason || entry.disconnectReason || '',
+            recordingUrl: d.recordingUrl || entry.recordingUrl || '',
+            errorMessage: d.errorMessage || entry.errorMessage || ''
+          };
+          Object.assign(entry, patch);
+          updateCallLog(entry.callId, patch);
+        } catch {} finally {
+          clearTimeout(t);
+        }
+      }));
     }
-    res.json({ ok: true, count: callLogsMemoryStore.length, logs: callLogsMemoryStore });
+
+    res.json({ ok: true, count: logs.length, logs });
   } catch (err) {
     res.status(500).json({ ok: false, error: err.message });
   }
@@ -316,10 +353,10 @@ app.post('/api/phone-call', async (req, res) => {
 
     console.log(`📞 [Outbound Call Requested] Number: ${fullNumber} | Persona: ${persona || 'Default'}`);
 
-    // Default outbound carrier: Twilio (+17372212163 -> /api/twiml/riya -> Website Riya LiveKit Audio Bridge).
-    // Set CALL_PROVIDER=fuerte-s2s to route outbound calls via direct Indian SIP (+918064348494) instead.
-    const callProviderOverride = (process.env.CALL_PROVIDER || 'twilio').toLowerCase();
-    if ((callProviderOverride === 'fuerte-s2s' || callProviderOverride === 's2s') && CONFIG.apiKey && CONFIG.agentId && CONFIG.ravanFromNumber) {
+    // PRIMARY (Default): 100% Exact Website Riya Agent (Agni Premium S2S, Iris voice, lk-in LiveKit SIP, +918064348494).
+    // Twilio (+17372212163) stays available as automatic fallback or when CALL_PROVIDER=twilio.
+    const callProviderOverride = (process.env.CALL_PROVIDER || 'fuerte-s2s').toLowerCase();
+    if (callProviderOverride !== 'twilio' && callProviderOverride !== 'vapi' && CONFIG.apiKey && CONFIG.agentId && CONFIG.ravanFromNumber) {
       try {
         const s2sPayload = {
           type: 'outbound_call',
