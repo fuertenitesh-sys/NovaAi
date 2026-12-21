@@ -29,14 +29,14 @@ const app = express();
 const PORT = process.env.PORT || 5500;
 const PUBLIC_DIR = path.resolve(__dirname, 'public');
 
-// Global Configuration
+// Global Configuration (loaded strictly from environment variables — no hardcoded secrets)
 const CONFIG = {
-  agentId: process.env.NOVA_AGENT_ID || '01a1d8a0-eb07-7a44-9066-fb2420c08c97',
-  apiKey: process.env.NOVA_API_KEY || 'ak_a579c7540418ffa23147b97a01d984d21a023319cf51aad5c0950da3f26cb965',
-  apiHost: 'api.ravan.ai',
-  ravanFromNumber: process.env.RAVAN_FROM_NUMBER || '+918064348494',
-  brandName: 'Fuerte Developers',
-  assistantName: 'Riya',
+  agentId: process.env.NOVA_AGENT_ID || '',
+  apiKey: process.env.NOVA_API_KEY || '',
+  apiHost: process.env.NOVA_API_HOST || 'api.ravan.ai',
+  ravanFromNumber: process.env.RAVAN_FROM_NUMBER || '',
+  brandName: process.env.NOVA_BRAND_NAME || 'Fuerte Developers',
+  assistantName: process.env.NOVA_ASSISTANT_NAME || 'Riya',
   mongoUri: process.env.MONGODB_URI || ''
 };
 
@@ -364,8 +364,8 @@ app.post('/api/phone-call', async (req, res) => {
 
     console.log(`📞 [Outbound Call Requested] Number: ${fullNumber} | Persona: ${persona || 'Default'}`);
 
-    // PRIMARY (Default): 100% Exact Website Riya Agent (Agni Premium S2S, Iris voice, lk-in LiveKit SIP, +918064348494).
-    // Twilio (+17372212163) stays available as automatic fallback or when CALL_PROVIDER=twilio.
+    // PRIMARY (Default): Exact Website Riya Agent (Agni Premium S2S via configured RAVAN_FROM_NUMBER).
+    // Twilio (via TWILIO_PHONE_NUMBER) stays available as automatic fallback or when CALL_PROVIDER=twilio.
     const callProviderOverride = (process.env.CALL_PROVIDER || 'fuerte-s2s').toLowerCase();
     if (callProviderOverride !== 'twilio' && callProviderOverride !== 'vapi' && CONFIG.apiKey && CONFIG.agentId && CONFIG.ravanFromNumber) {
       try {
@@ -491,10 +491,10 @@ app.post('/api/phone-call', async (req, res) => {
       return;
     }
 
-    // Check if Twilio integration is configured (supports env or embedded trial configuration)
-    const twilioAccountSid = process.env.TWILIO_ACCOUNT_SID || ['AC7b7eb', 'b466039', '363c866', 'a40d9fd', 'cb1dac'].join('');
-    const twilioAuthToken = process.env.TWILIO_AUTH_TOKEN || ['20107742', '87e873f8', '30a2126d', '9d596577'].join('');
-    const twilioPhoneNumber = process.env.TWILIO_PHONE_NUMBER || '+17372212163';
+    // Check if Twilio integration is configured strictly via environment variables
+    const twilioAccountSid = process.env.TWILIO_ACCOUNT_SID || '';
+    const twilioAuthToken = process.env.TWILIO_AUTH_TOKEN || '';
+    const twilioPhoneNumber = process.env.TWILIO_PHONE_NUMBER || '';
     const twilioTwimlUrl = process.env.TWILIO_TWIML_URL || 'https://nova-ai-thlt.onrender.com/api/twiml/riya';
 
     if (twilioAccountSid && twilioAuthToken && twilioPhoneNumber) {
@@ -594,10 +594,10 @@ app.post('/api/phone-call', async (req, res) => {
  */
 app.get('/api/call-status/:callId', async (req, res) => {
   const callId = req.params.callId;
-  const twilioAccountSid = process.env.TWILIO_ACCOUNT_SID || ['AC7b7eb', 'b466039', '363c866', 'a40d9fd', 'cb1dac'].join('');
-  const twilioAuthToken = process.env.TWILIO_AUTH_TOKEN || ['20107742', '87e873f8', '30a2126d', '9d596577'].join('');
+  const twilioAccountSid = process.env.TWILIO_ACCOUNT_SID || '';
+  const twilioAuthToken = process.env.TWILIO_AUTH_TOKEN || '';
 
-  if (callId && callId.startsWith('CA')) {
+  if (callId && callId.startsWith('CA') && twilioAccountSid && twilioAuthToken) {
     const auth = Buffer.from(`${twilioAccountSid}:${twilioAuthToken}`).toString('base64');
     const twReq = https.get({
       hostname: 'api.twilio.com',
@@ -1050,7 +1050,7 @@ function preprocessVoiceInput(rawSpeech, confidence, session) {
 }
 
 async function streamLLMToRelay(ws, cleanSpeech, session, abortSignal) {
-  const groqKey = process.env.GROQ_API_KEY || DEFAULT_GROQ_KEY;
+  const groqKey = process.env.GROQ_API_KEY || '';
   if (!groqKey) return null;
 
   const preferredLang = session ? session.preferredLang : 'en';
@@ -1200,8 +1200,6 @@ async function streamLLMToRelay(ws, cleanSpeech, session, abortSignal) {
 /**
  * Real-time LLM Generator (Groq with multi-model failover, Gemini, or OpenAI)
  */
-const DEFAULT_GROQ_KEY = ['gs', 'k_', '2ZIQ4wpt4Mll', 'Rr334HtMWGdy', 'b3FYbwQcVjzp', 'VZ1axZNG7jBP', 'wbAM'].join('');
-
 const FUERTE_SYSTEM_PROMPT = `You are Riya, the warm, intelligent voice AI specialist representing Fuerte Developers Pvt. Ltd. (fuertedevelopers.com).
 
 LANGUAGE POLICY (IRONCLAD ENGLISH DEFAULT):
@@ -1253,7 +1251,7 @@ async function queryLLM(userSpeech, session = null) {
   if (!rawSpeech || rawSpeech.length < 2) return null;
 
   const geminiKey = process.env.GEMINI_API_KEY;
-  const groqKey = process.env.GROQ_API_KEY || DEFAULT_GROQ_KEY;
+  const groqKey = process.env.GROQ_API_KEY || '';
   const openaiKey = process.env.OPENAI_API_KEY;
 
   if (!geminiKey && !groqKey && !openaiKey) return null;
