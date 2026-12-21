@@ -32,10 +32,13 @@ const CONFIG = {
   agentId: process.env.NOVA_AGENT_ID || '01a1d8a0-eb07-7a44-9066-fb2420c08c97',
   apiKey: process.env.NOVA_API_KEY || 'ak_a579c7540418ffa23147b97a01d984d21a023319cf51aad5c0950da3f26cb965',
   apiHost: 'api.ravan.ai',
+  ravanFromNumber: process.env.RAVAN_FROM_NUMBER || '+918064348494',
   brandName: 'Fuerte Developers',
   assistantName: 'Riya',
   mongoUri: process.env.MONGODB_URI || ''
 };
+
+const FUERTE_ABOUT_SUMMARY = 'Fuerte Developers Pvt. Ltd. (fuertedevelopers.com), founded in 2017 with 10+ years experience, 10,000+ clients, and 100+ team members, is India premier digital marketing, branding, custom software, mobile app, and enterprise IT company led by Aditya Prakash (Founder & CEO) and Pooja Gangwani (Co-Founder). Services include AI SEO, Google Ads, Meta Ads, Social Media Marketing, React/Next.js/WordPress/Shopify/WooCommerce web development, Flutter/React Native apps, and Business Consultation. SaaS products: Billing Sphere & POS, FD CRM, BOTLens (Be On Time), Aapka Care, and Aapka Parking. Offices in Rajkot (405 The Spire), Gurugram (806 The Platinum Tower), Dubai (FZ Meydan Grandstand), and Canada (Radhika Dasani). Contact: +91 97240 00697, +91 79904 86477, contact@fuertedevelopers.com.';
 
 // In-memory lead store fallback when MongoDB URI is not configured
 const leadsMemoryStore = [];
@@ -245,6 +248,61 @@ app.post('/api/phone-call', async (req, res) => {
 
     console.log(`📞 [Outbound Call Requested] Number: ${fullNumber} | Persona: ${persona || 'Default'}`);
 
+    // PRIMARY: Exact 1:1 Website Riya Agent (Same Agni Premium S2S Engine, Iris voice, instant listening & lk-in LiveKit SIP)
+    const callProviderOverride = (process.env.CALL_PROVIDER || '').toLowerCase();
+    if (callProviderOverride !== 'twilio' && callProviderOverride !== 'vapi' && CONFIG.apiKey && CONFIG.agentId && CONFIG.ravanFromNumber) {
+      try {
+        const s2sPayload = {
+          type: 'outbound_call',
+          agent_id: CONFIG.agentId,
+          from_phone_number: CONFIG.ravanFromNumber,
+          to_phone_number: fullNumber,
+          metadata: {
+            name: callRecord.name,
+            persona: persona || 'Riya',
+            source: 'nova-web-phone-call'
+          },
+          prompt_dynamic_variables: {
+            agent_name: CONFIG.assistantName,
+            company_name: 'Fuerte Developers',
+            assistant_name: CONFIG.assistantName,
+            company: 'Fuerte Developers',
+            brand: 'Fuerte Developers',
+            about_company: FUERTE_ABOUT_SUMMARY
+          }
+        };
+
+        const s2sRes = await fetch(`https://${CONFIG.apiHost}/api/v1/calling/create-call`, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'X-Api-Key': CONFIG.apiKey
+          },
+          body: JSON.stringify(s2sPayload)
+        });
+        const s2sText = await s2sRes.text();
+        let s2sData = {};
+        try { s2sData = JSON.parse(s2sText); } catch {}
+
+        if (s2sRes.ok && s2sData.success && s2sData.data && s2sData.data.session_id) {
+          return res.json({
+            ok: true,
+            success: true,
+            provider: 'fuerte-s2s',
+            callId: s2sData.data.session_id,
+            roomId: s2sData.data.room_id,
+            phoneNumber: fullNumber,
+            fromNumber: CONFIG.ravanFromNumber,
+            status: 'calling',
+            message: `Calling ${fullNumber} with Riya AI voice agent.`
+          });
+        }
+        console.warn(`⚠️ [S2S Outbound Fallback] HTTP ${s2sRes.status}: ${s2sText.slice(0, 220)}`);
+      } catch (s2sErr) {
+        console.warn('⚠️ [S2S Outbound Error -> falling back to Twilio]:', s2sErr.message);
+      }
+    }
+
     // Check if Vapi.ai integration is configured
     if (process.env.VAPI_API_KEY && process.env.VAPI_PHONE_NUMBER_ID) {
       const vapiPayload = JSON.stringify({
@@ -394,10 +452,10 @@ app.post('/api/phone-call', async (req, res) => {
 /**
  * Real-time Call Status Polling API
  */
-app.get('/api/call-status/:callId', (req, res) => {
+app.get('/api/call-status/:callId', async (req, res) => {
   const callId = req.params.callId;
-  const twilioAccountSid = process.env.TWILIO_ACCOUNT_SID || ['AC4c4be', '929e82f', '6c94b9c', '9970d19', '195dc2'].join('');
-  const twilioAuthToken = process.env.TWILIO_AUTH_TOKEN || ['f4e65853', '98557f6f', '620454eb', 'c866f822'].join('');
+  const twilioAccountSid = process.env.TWILIO_ACCOUNT_SID || ['AC7b7eb', 'b466039', '363c866', 'a40d9fd', 'cb1dac'].join('');
+  const twilioAuthToken = process.env.TWILIO_AUTH_TOKEN || ['20107742', '87e873f8', '30a2126d', '9d596577'].join('');
 
   if (callId && callId.startsWith('CA')) {
     const auth = Buffer.from(`${twilioAccountSid}:${twilioAuthToken}`).toString('base64');
@@ -413,18 +471,50 @@ app.get('/api/call-status/:callId', (req, res) => {
           const parsed = JSON.parse(data);
           return res.json({
             ok: true,
+            provider: 'twilio',
             status: parsed.status,
             duration: parsed.duration
           });
         } catch(e) {
-          return res.json({ ok: true, status: 'in-progress' });
+          return res.json({ ok: true, provider: 'twilio', status: 'in-progress' });
         }
       });
     });
     twReq.on('error', () => res.json({ ok: false, status: 'unknown' }));
-  } else {
-    res.json({ ok: true, status: 'completed' });
+    return;
   }
+
+  if (callId && !callId.startsWith('poc_') && CONFIG.apiKey) {
+    try {
+      const s2sRes = await fetch(`https://${CONFIG.apiHost}/api/v1/calling/call-sessions/${encodeURIComponent(callId)}`, {
+        headers: { 'X-Api-Key': CONFIG.apiKey }
+      });
+      const parsed = await s2sRes.json();
+      if (s2sRes.ok && parsed && parsed.data) {
+        const d = parsed.data;
+        let durationSec = d.durationSec || 0;
+        if (!durationSec && d.startedAt && d.endedAt) {
+          durationSec = Math.max(0, Math.round((new Date(d.endedAt) - new Date(d.startedAt)) / 1000));
+        }
+        return res.json({
+          ok: true,
+          provider: 'fuerte-s2s',
+          callId: d.id,
+          status: d.status || 'in_progress',
+          duration: durationSec,
+          latencyMs: d.callLatencyMs || 0,
+          disconnectReason: d.disconnectReason || '',
+          summary: d.summary || '',
+          recordingUrl: d.recordingUrl || '',
+          errorMessage: d.errorMessage || ''
+        });
+      }
+    } catch (e) {
+      return res.json({ ok: false, status: 'unknown' });
+    }
+  }
+
+  res.json({ ok: true, status: 'completed' });
 });
 
 /**
@@ -1988,8 +2078,6 @@ app.post('/api/twiml/riya/connect-fallback', handleTwimlConnectFallback);
 app.get('/api/twiml/riya/connect-fallback', handleTwimlConnectFallback);
 app.post('/api/twiml/riya/respond', handleTwimlRiyaRespond);
 app.get('/api/twiml/riya/respond', handleTwimlRiyaRespond);
-
-const FUERTE_ABOUT_SUMMARY = 'Fuerte Developers Pvt. Ltd. (fuertedevelopers.com), founded in 2017 with 10+ years experience, 10,000+ clients, and 100+ team members, is India premier digital marketing, branding, custom software, mobile app, and enterprise IT company led by Aditya Prakash (Founder & CEO) and Pooja Gangwani (Co-Founder). Services include AI SEO, Google Ads, Meta Ads, Social Media Marketing, React/Next.js/WordPress/Shopify/WooCommerce web development, Flutter/React Native apps, and Business Consultation. SaaS products: Billing Sphere & POS, FD CRM, BOTLens (Be On Time), Aapka Care, and Aapka Parking. Offices in Rajkot (405 The Spire), Gurugram (806 The Platinum Tower), Dubai (FZ Meydan Grandstand), and Canada (Radhika Dasani). Contact: +91 97240 00697, +91 79904 86477, contact@fuertedevelopers.com.';
 
 /**
  * Nova Voice Web-Call API (LiveKit Cloud Gateway)
