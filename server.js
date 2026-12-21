@@ -1980,6 +1980,8 @@ const handleTwimlRiya = (req, res) => {
 
   return res.send(`<?xml version="1.0" encoding="UTF-8"?>
 <Response>
+  <Pause length="1"/>
+  <Say ${buildSayAttrs(VOICE_CONFIG.en.voice, VOICE_CONFIG.en.lang)}>One moment, connecting you to Riya.</Say>
   <Connect action="${RIYA_CONNECT_FALLBACK_URL}">
     <Stream url="${RIYA_MEDIA_STREAM_WSS_URL}">
       <Parameter name="from" value="${escapeXml(fromNum)}" />
